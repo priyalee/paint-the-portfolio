@@ -1,3 +1,4 @@
+import { getAccount } from './auth';
 import type { Env } from './env';
 import { HttpError, json, safeEqual, sha256 } from './http';
 
@@ -6,12 +7,15 @@ const PREVIEW = 5;
 
 /**
  * The owner's read-only "alert key" for the postcard bell. It is derived
- * from ADMIN_KEY (and IP_SALT), so it never needs storing on the server, and
- * changing ADMIN_KEY switches off every device's bell at once. It can only
- * read the waiting count and short previews — never approve, delete or publish.
+ * from the owner's password hash, ADMIN_KEY and IP_SALT, so it never needs
+ * storing on the server, and changing the password (or ADMIN_KEY) switches
+ * off every device's bell at once. It can only read the waiting count and
+ * short previews — never approve, delete or publish.
  */
-export function alertKey(env: Env): Promise<string> {
-  return sha256(`postcard-alerts:${env.IP_SALT ?? ''}:${env.ADMIN_KEY ?? ''}`);
+export async function alertKey(env: Env): Promise<string | null> {
+  const account = await getAccount(env);
+  if (!account && !env.ADMIN_KEY) return null;
+  return sha256(`postcard-alerts:${env.IP_SALT ?? ''}:${env.ADMIN_KEY ?? ''}:${account?.password_hash ?? ''}`);
 }
 
 /**
@@ -23,9 +27,10 @@ export function alertKey(env: Env): Promise<string> {
  */
 export async function alerts(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'GET') throw new HttpError(405, 'Not allowed.');
-  if (!env.ADMIN_KEY) throw new HttpError(503, 'Admin is not set up yet: add the ADMIN_KEY secret.');
+  const expected = await alertKey(env);
+  if (!expected) throw new HttpError(503, 'Admin is not set up yet: add the ADMIN_KEY secret.');
   const given = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
-  if (!given || !safeEqual(given, await alertKey(env))) {
+  if (!given || !safeEqual(given, expected)) {
     throw new HttpError(401, 'This device is no longer set up for postcard alerts.');
   }
 

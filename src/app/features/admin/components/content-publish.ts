@@ -43,7 +43,7 @@ export class ContentPublish {
 
   protected async publish(): Promise<void> {
     this.busy.set(true);
-    const res = await this.store.publish(this.session.key());
+    const res = await this.store.publish(this.session.token());
     this.message.set(res.ok ? { ok: true, text: 'Published — every visitor now sees this content.' } : { ok: false, text: res.error });
     this.busy.set(false);
   }

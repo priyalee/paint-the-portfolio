@@ -5,11 +5,12 @@ import { ApiStatus } from '@core/api';
 import { PostcardAlerts } from '@core/postcard-alerts';
 import { Icon } from '@shared/ui/icon';
 import { AdminSession } from '../admin-session';
+import { AccountSettings } from '../components/account-settings';
 import { ContentPublish } from '../components/content-publish';
 import { PostcardQueue } from '../components/postcard-queue';
 import { WallMarks } from '../components/wall-marks';
 
-type Tab = 'postcards' | 'walls' | 'content';
+type Tab = 'postcards' | 'walls' | 'content' | 'account';
 
 /**
  * The owner's back office at /admin (not linked anywhere, not indexed):
@@ -17,7 +18,7 @@ type Tab = 'postcards' | 'walls' | 'content';
  */
 @Component({
   selector: 'app-admin-page',
-  imports: [FormsModule, Icon, PostcardQueue, WallMarks, ContentPublish],
+  imports: [FormsModule, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="section">
@@ -36,19 +37,52 @@ type Tab = 'postcards' | 'walls' | 'content';
           </div>
         } @else if (!session.signedIn()) {
           <form class="card panel login" (ngSubmit)="login()">
-            <label>
-              <span>Admin key</span>
-              <input
-                type="password"
-                name="key"
-                autocomplete="current-password"
-                [ngModel]="keyInput()"
-                (ngModelChange)="keyInput.set($event)"
-                required
-              />
-            </label>
-            <button type="submit" class="btn" [disabled]="busy() || !keyInput()">
+            @if (mode() === 'password') {
+              <label>
+                <span>Username</span>
+                <input
+                  name="username"
+                  autocomplete="username"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  [ngModel]="usernameInput()"
+                  (ngModelChange)="usernameInput.set($event)"
+                  required
+                />
+              </label>
+              <label>
+                <span>Password</span>
+                <input
+                  type="password"
+                  name="password"
+                  autocomplete="current-password"
+                  [ngModel]="passwordInput()"
+                  (ngModelChange)="passwordInput.set($event)"
+                  required
+                />
+              </label>
+            } @else {
+              <p class="muted">
+                The recovery key is your old admin key. It only signs you in to set up your username and password,
+                or to choose a new password if you forgot it.
+              </p>
+              <label>
+                <span>Recovery key</span>
+                <input
+                  type="password"
+                  name="key"
+                  autocomplete="off"
+                  [ngModel]="keyInput()"
+                  (ngModelChange)="keyInput.set($event)"
+                  required
+                />
+              </label>
+            }
+            <button type="submit" class="btn" [disabled]="busy() || !canSubmit()">
               {{ busy() ? 'Checking…' : 'Open the office' }}
+            </button>
+            <button type="button" class="link" (click)="switchMode()">
+              {{ mode() === 'password' ? 'Forgot your password, or first time? Use the recovery key' : 'Back to username and password' }}
             </button>
             @if (error()) {
               <p class="error" role="alert">{{ error() }}</p>
@@ -64,6 +98,9 @@ type Tab = 'postcards' | 'walls' | 'content';
             </button>
             <button type="button" [class.active]="tab() === 'content'" (click)="tab.set('content')">
               <app-icon name="edit" /> Content
+            </button>
+            <button type="button" [class.active]="tab() === 'account'" (click)="tab.set('account')">
+              <app-icon name="user" /> Account
             </button>
             <button
               type="button"
@@ -87,6 +124,9 @@ type Tab = 'postcards' | 'walls' | 'content';
               }
               @case ('content') {
                 <app-content-publish />
+              }
+              @case ('account') {
+                <app-account-settings />
               }
             }
           </div>
@@ -132,6 +172,18 @@ type Tab = 'postcards' | 'walls' | 'content';
       background: var(--paper);
       color: var(--ink);
       font: inherit;
+    }
+    .link {
+      justify-self: start;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.9rem;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      cursor: pointer;
     }
     .error {
       margin: 0;
@@ -181,6 +233,9 @@ export class AdminPage {
   protected readonly alerts = inject(PostcardAlerts);
   protected readonly apiUp = inject(ApiStatus).available();
   protected readonly tab = signal<Tab>('postcards');
+  protected readonly mode = signal<'password' | 'key'>('password');
+  protected readonly usernameInput = signal('');
+  protected readonly passwordInput = signal('');
   protected readonly keyInput = signal('');
   protected readonly busy = signal(false);
   protected readonly error = signal('');
@@ -189,7 +244,11 @@ export class AdminPage {
     const meta = inject(Meta);
     meta.updateTag({ name: 'robots', content: 'noindex, nofollow' });
     inject(DestroyRef).onDestroy(() => meta.removeTag('name="robots"'));
-    if (this.apiUp) void this.session.resume();
+    if (this.apiUp) {
+      void this.session.resume().then(() => {
+        if (this.session.signedIn() && !this.session.username()) this.tab.set('account');
+      });
+    }
     // Clicking the postcard bell (even from inside the office) opens the Postcards tab.
     const opened = this.alerts.reviewRequests();
     effect(() => {
@@ -203,12 +262,33 @@ export class AdminPage {
     else await this.alerts.switchOn(this.session);
   }
 
+  protected canSubmit(): boolean {
+    return this.mode() === 'key' ? !!this.keyInput().trim() : !!this.usernameInput().trim() && !!this.passwordInput();
+  }
+
+  protected switchMode(): void {
+    this.mode.set(this.mode() === 'password' ? 'key' : 'password');
+    this.error.set('');
+  }
+
   protected async login(): Promise<void> {
     this.busy.set(true);
     this.error.set('');
-    const res = await this.session.login(this.keyInput().trim());
-    if (!res.ok) this.error.set(res.reason);
-    else this.keyInput.set('');
+    const res = await this.session.login(
+      this.mode() === 'key'
+        ? { key: this.keyInput().trim() }
+        : { username: this.usernameInput().trim(), password: this.passwordInput() },
+    );
     this.busy.set(false);
+    if (!res.ok) {
+      this.error.set(res.reason);
+      // No username and password yet: the recovery key is the way in.
+      if (res.status === 409) this.mode.set('key');
+      return;
+    }
+    this.passwordInput.set('');
+    this.keyInput.set('');
+    // First time in: go straight to setting up the username and password.
+    if (!res.data.username) this.tab.set('account');
   }
 }

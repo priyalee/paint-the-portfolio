@@ -85,7 +85,7 @@ export class ContentStore {
   /** Publishes the current content (draft included) for every visitor. Needs the admin key. */
   async publish(token: string): Promise<{ ok: true } | { ok: false; error: string }> {
     const content = this.content();
-    const res = await api('/admin/content', { method: 'PUT', body: content, key: token });
+    const res = await api('/admin/content', { method: 'PUT', body: content, key: token, timeoutMs: 60_000 });
     if (!res.ok) return { ok: false, error: res.reason };
     this.published.set(content);
     this.discardDraft();

@@ -10,22 +10,23 @@ import { AdminSession } from '../admin-session';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <p>
-      Edit your text, projects and links in the site editor (press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> +
-      <kbd>E</kbd> on any page). Your changes are saved as a draft in this browser — publish them here
-      when you're happy.
+      Edit your text, projects and links in the site editor (press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>E</kbd>
+      on any page, or use the button below). Changes stay a draft in this browser until you publish them here.
     </p>
-    <p class="muted">
+    <p class="status">
       @if (store.hasDraft()) {
-        You have unpublished changes for <strong>{{ store.content().name }}</strong>.
+        <span class="chip warn">Unpublished changes</span>
+        <span class="muted">for {{ store.content().name }}</span>
       } @else {
-        No unpublished changes. Publishing again re-sends the current content.
+        <span class="chip">Up to date</span>
+        <span class="muted">Publishing again re-sends the current content.</span>
       }
     </p>
     <div class="actions">
-      <button type="button" class="btn" (click)="publish()" [disabled]="busy()">
+      <button type="button" class="ab primary" (click)="publish()" [disabled]="busy()">
         <app-icon name="check" /> {{ busy() ? 'Publishing…' : 'Publish to the live site' }}
       </button>
-      <button type="button" class="btn btn-ghost" (click)="store.editorOpen.set(true)">
+      <button type="button" class="ab" (click)="store.editorOpen.set(true)">
         <app-icon name="edit" /> Open the editor
       </button>
     </div>

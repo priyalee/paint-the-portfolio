@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FlipCard } from '@shared/ui/flip-card';
 import { Icon } from '@shared/ui/icon';
 import { PostcardAlerts } from '@core/postcard-alerts';
@@ -22,19 +22,24 @@ interface QueueCard {
   backSrc?: string | null;
 }
 
-/** Review postcards (click a card to read its back): approve them onto the public rack, hide or delete them. */
+/**
+ * Review postcards (click a card's picture to see it full size and turn it over): approve them
+ * onto the public rack, hide or delete them. With `preview`, a short list of waiting cards for the Overview.
+ */
 @Component({
   selector: 'app-postcard-queue',
   imports: [DatePipe, FlipCard, Icon, ConfirmButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="filters" role="tablist" aria-label="Postcard status">
-      @for (s of statuses; track s) {
-        <button type="button" role="tab" [class.active]="status() === s" [attr.aria-selected]="status() === s" (click)="show(s)">
-          {{ labels[s] }}
-        </button>
-      }
-    </div>
+    @if (!preview()) {
+      <div class="seg" role="tablist" aria-label="Postcard status">
+        @for (s of statuses; track s) {
+          <button type="button" role="tab" [class.on]="status() === s" [attr.aria-selected]="status() === s" (click)="show(s)">
+            {{ labels[s] }}
+          </button>
+        }
+      </div>
+    }
 
     @if (error()) {
       <p class="error" role="alert">{{ error() }}</p>
@@ -42,33 +47,88 @@ interface QueueCard {
 
     @if (loading()) {
       <p class="muted">Loading…</p>
-    } @else if (!cards().length) {
+    } @else if (!visible().length) {
       <p class="muted">No {{ labels[status()].toLowerCase() }} postcards.</p>
     } @else {
-      <ul>
-        @for (c of cards(); track c.id) {
-          <li class="card">
-            @if (c.src) {
-              <app-flip-card [front]="c.src" [back]="c.backSrc ?? null" [alt]="'Postcard from ' + c.from" />
-            } @else {
-              <div class="img-missing">Image unavailable</div>
-            }
-            <p class="msg" style="white-space: pre-line">“{{ c.message || 'Wish you were here!' }}”</p>
-            <p class="muted">— {{ c.from }} · {{ c.createdAt | date: 'medium' }}</p>
-            <div class="actions">
+      <ul class="rows">
+        @for (c of visible(); track c.id) {
+          <li>
+            <button
+              type="button"
+              class="thumb"
+              (click)="open.set(open() === c.id ? null : c.id)"
+              [attr.aria-expanded]="open() === c.id"
+              [attr.aria-label]="'Show the postcard from ' + c.from + ' full size'"
+            >
+              @if (c.src) {
+                <img [src]="c.src" alt="" />
+              } @else {
+                <span>No image</span>
+              }
+            </button>
+            <span class="who">
+              <b>{{ c.from }}</b>
+              <span class="muted">
+                “{{ c.message || 'Wish you were here!' }}” · {{ c.createdAt | date: 'd MMM, h:mm a' }} ·
+                {{ c.backSrc ? 'front + back' : 'front only' }}
+              </span>
+            </span>
+            <span class="actions">
               @if (c.status !== 'approved') {
-                <button type="button" class="btn" (click)="setStatus(c, 'approved')">
-                  <app-icon name="check" /> Approve
-                </button>
+                <button type="button" class="ab go" (click)="setStatus(c, 'approved')"><app-icon name="check" /> Approve</button>
               }
               @if (c.status !== 'hidden') {
-                <button type="button" class="btn btn-ghost" (click)="setStatus(c, 'hidden')">Hide</button>
+                <button type="button" class="ab" (click)="setStatus(c, 'hidden')">Hide</button>
               }
-              <app-confirm-button label="Delete" (confirmed)="remove(c)" />
-            </div>
+              @if (!preview()) {
+                <app-confirm-button label="Delete" (confirmed)="remove(c)" />
+              }
+            </span>
+            @if (open() === c.id && c.src) {
+              <div class="full">
+                <app-flip-card [front]="c.src" [back]="c.backSrc ?? null" [alt]="'Postcard from ' + c.from" />
+                <p class="muted">Click the card to turn it over.</p>
+              </div>
+            }
           </li>
         }
       </ul>
+      @if (preview() && cards().length > visible().length) {
+        <p class="muted">and {{ cards().length - visible().length }} more waiting</p>
+      }
+    }
+  `,
+  styles: `
+    .thumb {
+      display: grid;
+      place-items: center;
+      width: 84px;
+      height: 56px;
+      flex: none;
+      padding: 0;
+      overflow: hidden;
+      border: 0;
+      border-radius: 14px;
+      background: var(--purple-soft);
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.75rem;
+      cursor: zoom-in;
+    }
+    .thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .full {
+      display: grid;
+      gap: 8px;
+      justify-items: center;
+      width: 100%;
+      padding: 8px 0 4px;
+    }
+    .full app-flip-card {
+      width: min(100%, 520px);
     }
   `,
   styleUrl: './admin-panel.scss',
@@ -78,8 +138,16 @@ export class PostcardQueue {
   private readonly alerts = inject(PostcardAlerts);
   protected readonly statuses: Status[] = ['pending', 'approved', 'hidden'];
   protected readonly labels: Record<Status, string> = { pending: 'Waiting', approved: 'On the rack', hidden: 'Hidden' };
+  /** The Overview's short list: the first few waiting cards, no filters and no delete. */
+  readonly preview = input(false);
+  /** A card was approved, hidden or deleted (so the Overview counts can refresh). */
+  readonly changed = output<void>();
+  /** Goes up when the office refreshes: reload quietly (no "Loading…", pictures already shown are kept). */
+  readonly refresh = input(0);
   protected readonly status = signal<Status>('pending');
+  protected readonly open = signal<string | null>(null);
   protected readonly cards = signal<QueueCard[]>([]);
+  protected readonly visible = computed(() => (this.preview() ? this.cards().slice(0, 3) : this.cards()));
   protected readonly loading = signal(false);
   protected readonly error = signal('');
   private urls: string[] = [];
@@ -92,6 +160,15 @@ export class PostcardQueue {
       if (this.alerts.reviewRequests() !== opened) untracked(() => this.show('pending'));
     });
     void this.load();
+    let first = true;
+    effect(() => {
+      this.refresh();
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() => void this.load(true));
+    });
     inject(DestroyRef).onDestroy(() => {
       this.loadId++;
       this.revoke();
@@ -108,6 +185,7 @@ export class PostcardQueue {
     if (!res.ok) return this.error.set(res.reason);
     this.cards.update((list) => list.filter((c) => c.id !== card.id));
     void this.alerts.refresh();
+    this.changed.emit();
   }
 
   protected async remove(card: QueueCard): Promise<void> {
@@ -115,36 +193,53 @@ export class PostcardQueue {
     if (!res.ok) return this.error.set(res.reason);
     this.cards.update((list) => list.filter((c) => c.id !== card.id));
     void this.alerts.refresh();
+    this.changed.emit();
   }
 
-  private async load(): Promise<void> {
+  /**
+   * Loads the cards for the current filter. Pictures already downloaded are reused
+   * (only new cards fetch theirs). `quiet`: a background refresh, so no "Loading…"
+   * and a failed request keeps the list as it is.
+   */
+  private async load(quiet = false): Promise<void> {
     const id = ++this.loadId;
-    this.loading.set(true);
-    this.error.set('');
-    this.revoke();
+    if (!quiet) {
+      this.loading.set(true);
+      this.error.set('');
+    }
     const res = await this.session.call<QueueCard[]>(`/admin/postcards?status=${this.status()}`);
     if (id !== this.loadId) return;
     if (!res.ok) {
-      this.error.set(res.reason);
-      this.cards.set([]);
-    } else {
-      const withImages = await Promise.all(
-        (Array.isArray(res.data) ? res.data : []).map(async (c) => {
-          const [src, backSrc] = await Promise.all([
-            this.session.image(c.imageUrl),
-            c.backUrl ? this.session.image(c.backUrl) : null,
-          ]);
-          return { ...c, src, backSrc };
-        }),
-      );
-      const urls = withImages.flatMap((c) => [c.src, c.backSrc]).filter((u): u is string => !!u);
-      if (id !== this.loadId) {
-        urls.forEach((u) => URL.revokeObjectURL(u));
-        return;
+      if (!quiet) {
+        this.error.set(res.reason);
+        this.revoke();
+        this.cards.set([]);
       }
-      this.urls = urls;
-      this.cards.set(withImages);
+      this.loading.set(false);
+      return;
     }
+    const known = new Map(this.cards().map((c) => [c.id, c]));
+    const fresh: string[] = [];
+    const withImages = await Promise.all(
+      (Array.isArray(res.data) ? res.data : []).map(async (c) => {
+        const old = known.get(c.id);
+        if (old && old.src !== undefined) return { ...c, src: old.src, backSrc: old.backSrc };
+        const [src, backSrc] = await Promise.all([
+          this.session.image(c.imageUrl),
+          c.backUrl ? this.session.image(c.backUrl) : null,
+        ]);
+        fresh.push(...[src, backSrc].filter((u): u is string => !!u));
+        return { ...c, src, backSrc };
+      }),
+    );
+    if (id !== this.loadId) {
+      fresh.forEach((u) => URL.revokeObjectURL(u));
+      return;
+    }
+    const keep = new Set(withImages.flatMap((c) => [c.src, c.backSrc]).filter((u): u is string => !!u));
+    this.urls.filter((u) => !keep.has(u)).forEach((u) => URL.revokeObjectURL(u));
+    this.urls = [...keep];
+    this.cards.set(withImages);
     this.loading.set(false);
   }
 

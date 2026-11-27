@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, effect, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ViewportScroller } from '@angular/common';
-import { RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { filter, map, startWith } from 'rxjs';
 import { siteRegionIds, studioRegionIds } from '@core/chapters';
 import { ContentStore } from '@core/content-store';
 import { PaintState } from '@core/paint-state';
@@ -35,6 +37,17 @@ import { PaintBlock } from '@shared/paint/paint-block.directive';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class App {
+  private readonly router = inject(Router);
+  /** On /admin the office shows on its own, without the site's navbar, footer and paint tools. */
+  protected readonly isAdmin = toSignal(
+    this.router.events.pipe(
+      filter((e) => e instanceof NavigationEnd),
+      map(() => isAdminUrl(this.router.url)),
+      startWith(isAdminUrl(location.pathname)),
+    ),
+    { initialValue: isAdminUrl(location.pathname) },
+  );
+
   constructor() {
     // Instantiate early so theme/palette CSS variables are applied on first paint.
     const paint = inject(PaintState);
@@ -45,4 +58,8 @@ export class App {
     // Keep anchor targets clear of the fixed navbar.
     inject(ViewportScroller).setOffset([0, 80]);
   }
+}
+
+function isAdminUrl(url: string): boolean {
+  return /^\/admin(?:[/?#]|$)/.test(url);
 }

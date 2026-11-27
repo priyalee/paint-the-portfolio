@@ -1,136 +1,167 @@
-// Shared styles for the admin panels.
+// Shared styles for the admin panels ("Colour blocks"). The colours come from
+// custom properties set on the admin page (--purple, --muted, --line …).
 
 :host {
   display: grid;
-  gap: 16px;
+  gap: 14px;
 }
 
 p {
   margin: 0;
 }
-
 .muted {
   color: var(--muted);
   font-size: 0.9rem;
 }
 
+/* Messages */
 .error,
 .ok {
   padding: 10px 14px;
-  border-radius: 10px;
+  border-radius: 14px;
   font-size: 0.9rem;
 }
 .error {
-  background: #c0392b;
-  color: #fff;
+  background: var(--error-bg);
+  color: var(--error-text);
 }
 .ok {
-  border: 2px solid var(--ink);
+  background: var(--ok-bg);
+  color: var(--ok-text);
 }
 
+/* Buttons */
+.ab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--purple-soft);
+  color: var(--soft-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+
+  &:hover:not([disabled]) {
+    filter: brightness(0.96);
+  }
+  &[disabled] {
+    opacity: 0.5;
+    cursor: default;
+  }
+  &.primary {
+    background: var(--purple);
+    color: var(--on-purple);
+  }
+  &.go {
+    background: var(--go);
+    color: #fff;
+  }
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
 
-.filters {
-  display: inline-flex;
+/* Filters: Waiting / On the rack / Hidden, All / Mural / Splashes */
+.seg {
+  display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px;
-  border: 2px solid var(--ink);
-  border-radius: 999px;
-  justify-self: start;
+  gap: 6px;
 
   button {
-    min-height: 38px;
-    padding: 0 16px;
+    padding: 6px 12px;
     border: 0;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--ink);
+    border-radius: 12px;
+    background: var(--seg);
+    color: var(--muted);
     font: inherit;
-    font-weight: 600;
+    font-size: 0.85rem;
+    font-weight: 700;
     cursor: pointer;
 
-    &.active {
-      background: var(--ink);
-      color: var(--paper);
+    &.on {
+      background: var(--purple);
+      color: var(--on-purple);
     }
   }
 }
 
+/* Lists */
 ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-
-ul:not(.rows) {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
-  gap: 20px;
-}
-
-.card {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border: 2px solid var(--ink);
-  border-radius: 10px;
-
-  img,
-  .img-missing {
-    width: 100%;
-    aspect-ratio: 16 / 10;
-    object-fit: cover;
-    border: 1.5px solid var(--ink);
-    border-radius: 4px;
-  }
-  .img-missing {
-    display: grid;
-    place-items: center;
-    color: var(--muted);
-  }
-}
-
-.msg {
-  font-family: var(--font-hand);
-  font-size: 1.3rem;
-}
-
-.rows li {
+.rows > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1.5px dashed var(--line);
+  gap: 12px 14px;
+  padding: 12px 0;
+  border-top: 1px dashed var(--line);
 }
-
-.dot {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  border: 2px solid var(--ink);
-  border-radius: 50%;
+.rows > li:first-child {
+  border-top: 0;
 }
-
 .who {
   display: grid;
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
+
+  b {
+    font-weight: 700;
+  }
+  .muted {
+    overflow-wrap: anywhere;
+  }
+}
+.dot {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* Little status labels */
+.chip {
+  flex: none;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: var(--purple-soft);
+  color: var(--soft-text);
+  font-size: 0.75rem;
+  font-weight: 800;
+
+  &.new {
+    background: var(--red);
+    color: #fff;
+  }
+  &.warn {
+    background: var(--warn-bg);
+    color: var(--warn-text);
+  }
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 kbd {
   padding: 1px 6px;
-  border: 1.5px solid var(--ink);
   border-radius: 6px;
+  background: var(--purple-soft);
+  font: inherit;
   font-size: 0.85em;
-}
-
-@media (max-width: 600px) {
-  .rows li {
-    flex-wrap: wrap;
-  }
+  font-weight: 700;
 }

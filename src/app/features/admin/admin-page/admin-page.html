@@ -1,0 +1,238 @@
+@if (!apiUp) {
+  <section class="center">
+    <div class="login-card">
+      <span class="logo" aria-hidden="true"></span>
+      <h1>Studio Office</h1>
+      <p class="muted">
+        The backend isn't running here. The office works on the live site, or locally with
+        <code>npm run api</code> (see the README).
+      </p>
+    </div>
+  </section>
+} @else if (!session.signedIn()) {
+  <section class="center">
+    <form class="login-card" (ngSubmit)="submit()">
+      <span class="logo" aria-hidden="true"></span>
+      @if (mode() === 'signin') {
+        <h1>Sign in</h1>
+        <p class="muted sub">Studio Office · admin for {{ siteName() }}</p>
+        <label class="field">
+          <span>Username</span>
+          <input
+            name="username"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            [ngModel]="usernameInput()"
+            (ngModelChange)="usernameInput.set($event)"
+            required
+          />
+        </label>
+        <label class="field">
+          <span class="field-h">
+            Password
+            <button type="button" class="link" (click)="switchMode()">Forgot password?</button>
+          </span>
+          <input
+            type="password"
+            name="password"
+            autocomplete="current-password"
+            [ngModel]="passwordInput()"
+            (ngModelChange)="passwordInput.set($event)"
+            required
+          />
+        </label>
+      } @else {
+        <h1>{{ setUp() === false ? 'Create your login' : 'Reset your password' }}</h1>
+        <p class="muted sub">
+          @if (setUp() === false) {
+            There is no login yet. Use your recovery key to choose a username and password.
+          } @else {
+            Use your recovery key to choose a new password. You can keep your username or pick a new one.
+          }
+        </p>
+        <label class="field">
+          <span>Recovery key</span>
+          <input
+            type="password"
+            name="key"
+            autocomplete="off"
+            [ngModel]="keyInput()"
+            (ngModelChange)="keyInput.set($event)"
+            required
+          />
+          <small class="muted">The ADMIN_KEY secret in your Cloudflare Pages settings.</small>
+        </label>
+        <label class="field">
+          <span>Username</span>
+          <input
+            name="username"
+            autocomplete="username"
+            autocapitalize="none"
+            spellcheck="false"
+            [ngModel]="usernameInput()"
+            (ngModelChange)="usernameInput.set($event)"
+            required
+          />
+          <small class="muted">3–32 letters, numbers, dots, dashes or underscores.</small>
+        </label>
+        <label class="field">
+          <span>New password</span>
+          <input
+            type="password"
+            name="password"
+            autocomplete="new-password"
+            [ngModel]="passwordInput()"
+            (ngModelChange)="passwordInput.set($event)"
+            required
+          />
+          <small class="muted">At least {{ passwordMin }} characters. A short sentence works well.</small>
+        </label>
+        <label class="field">
+          <span>Type it again</span>
+          <input
+            type="password"
+            name="confirm"
+            autocomplete="new-password"
+            [ngModel]="confirmInput()"
+            (ngModelChange)="confirmInput.set($event)"
+            required
+          />
+        </label>
+      }
+
+      <button type="submit" class="ab primary block" [disabled]="busy() || !canSubmit() || submitLocked()">
+        @if (mode() === 'signin') {
+          {{ busy() ? 'Checking…' : 'Sign in' }}
+        } @else {
+          {{ busy() ? 'Saving…' : setUp() === false ? 'Create login and sign in' : 'Reset password and sign in' }}
+        }
+      </button>
+      @if (mode() === 'recover' && setUp() !== false) {
+        <button type="button" class="link" (click)="switchMode()">Back to sign in</button>
+      }
+      @if (lockText(); as text) {
+        <p class="msg" role="alert">{{ text }}</p>
+      } @else if (error()) {
+        <p class="msg" role="alert">{{ error() }}</p>
+      }
+      <a class="link back" routerLink="/">← Back to the site</a>
+    </form>
+  </section>
+} @else {
+  <div class="shell">
+    <aside class="side">
+      <div class="brand"><span class="logo" aria-hidden="true"></span><span class="txt">Studio Office</span></div>
+      <nav class="navs" aria-label="Admin sections">
+        @for (t of tabs; track t.id) {
+          <button
+            type="button"
+            class="nav"
+            [class.on]="tab() === t.id"
+            [attr.aria-current]="tab() === t.id ? 'page' : null"
+            (click)="tab.set(t.id)"
+          >
+            <app-icon [name]="t.icon" />
+            <span>{{ t.label }}</span>
+            @if (badge(t.id); as n) {
+              <span class="count" [class.red]="t.id === 'security'" [attr.aria-label]="n + ' new'">{{ n }}</span>
+            }
+          </button>
+        }
+      </nav>
+      <p class="side-foot">
+        Signed in as <b>{{ session.username() }}</b><br />
+        Ends when you leave this page
+      </p>
+    </aside>
+
+    <div class="main">
+      <header class="top">
+        <h1>{{ title() }}</h1>
+        <span class="live">
+          <span class="clock"><app-icon name="clock" /> <time>{{ clockText() }}</time></span>
+          <button type="button" class="updated" (click)="refresh()" [disabled]="refreshing()" title="Refresh now">
+            <app-icon name="reset" [class.spin]="refreshing()" />
+            <span>Updated {{ updatedText() }}</span>
+          </button>
+        </span>
+        <span class="grow"></span>
+        <a class="ab" routerLink="/"><app-icon name="external" /> View site</a>
+        <button type="button" class="ab" (click)="session.logout()"><app-icon name="logout" /> Sign out</button>
+      </header>
+
+      <div class="content">
+        @if (unseenSecurity() && tab() !== 'security') {
+          <div class="banner" role="status">
+            <app-icon name="shield" />
+            <span class="grow">
+              <b>{{ unseenSecurity() }} new security alert{{ unseenSecurity() === 1 ? '' : 's' }}</b>
+              — someone got the sign-in wrong too many times.
+            </span>
+            <button type="button" class="ab" (click)="tab.set('security')">View</button>
+          </div>
+        }
+
+        @switch (tab()) {
+          @case ('overview') {
+            <div class="stats">
+              <button type="button" class="stat orange" (click)="tab.set('postcards')">
+                <span class="k">Waiting postcards</span>
+                <span class="v">{{ summary()?.postcards?.pending ?? '–' }}</span>
+                <span class="d">{{ newestText() }}</span>
+              </button>
+              <button type="button" class="stat cyan" (click)="tab.set('postcards')">
+                <span class="k">On the rack</span>
+                <span class="v">{{ summary()?.postcards?.approved ?? '–' }}</span>
+                <span class="d">shown on Contact</span>
+              </button>
+              <button type="button" class="stat green" (click)="tab.set('walls')">
+                <span class="k">Wall marks</span>
+                <span class="v">{{ wallTotal() ?? '–' }}</span>
+                <span class="d">{{ summary()?.walls?.mural ?? 0 }} mural · {{ summary()?.walls?.splashes ?? 0 }} splashes</span>
+              </button>
+              <button type="button" class="stat pink" (click)="tab.set('security')">
+                <span class="k">Security alerts</span>
+                <span class="v">{{ unseenSecurity() }}</span>
+                <span class="d">unread</span>
+              </button>
+            </div>
+            <section class="panel">
+              <div class="panel-h">
+                <h2>Waiting for approval</h2>
+                <span class="grow"></span>
+                <button type="button" class="ab" (click)="tab.set('postcards')">See all</button>
+              </div>
+              <app-postcard-queue [preview]="true" [refresh]="refreshTick()" (changed)="loadSummary()" />
+            </section>
+          }
+          @case ('postcards') {
+            <section class="panel">
+              <app-postcard-queue [refresh]="refreshTick()" (changed)="loadSummary()" />
+            </section>
+          }
+          @case ('walls') {
+            <section class="panel">
+              <app-wall-marks [refresh]="refreshTick()" (changed)="loadSummary()" />
+            </section>
+          }
+          @case ('content') {
+            <section class="panel">
+              <app-content-publish />
+            </section>
+          }
+          @case ('security') {
+            <section class="panel">
+              <app-security-alerts [refresh]="refreshTick()" (read)="securityRead()" />
+            </section>
+          }
+          @case ('account') {
+            <section class="panel narrow">
+              <app-account-settings />
+            </section>
+          }
+        }
+      </div>
+    </div>
+  </div>
+}

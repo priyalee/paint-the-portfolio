@@ -1,301 +1,112 @@
+import { DOCUMENT } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Meta } from '@angular/platform-browser';
+import { RouterLink } from '@angular/router';
 import { ApiStatus } from '@core/api';
+import { ContentStore } from '@core/content-store';
 import { PostcardAlerts } from '@core/postcard-alerts';
-import { Icon } from '@shared/ui/icon';
+import { Icon, IconName } from '@shared/ui/icon';
 import { AdminSession } from '../admin-session';
-import { AccountSettings } from '../components/account-settings';
+import { AccountSettings, PASSWORD_MIN } from '../components/account-settings';
 import { ContentPublish } from '../components/content-publish';
-import { SecurityAlerts } from '../components/security-alerts';
 import { PostcardQueue } from '../components/postcard-queue';
+import { SecurityAlerts } from '../components/security-alerts';
 import { WallMarks } from '../components/wall-marks';
 
-type Tab = 'postcards' | 'walls' | 'content' | 'account' | 'security';
+type Tab = 'overview' | 'postcards' | 'walls' | 'content' | 'security' | 'account';
+
+interface Summary {
+  postcards: { pending: number; approved: number; hidden: number; newestPending: number | null };
+  walls: { mural: number; splashes: number };
+  security: { unseen: number };
+}
+
+/** The admin's own font, loaded only when the office opens (visitors never download it). */
+/** How often the office quietly reloads its data while the tab is visible. */
+const REFRESH_EVERY_MS = 30_000;
+
+const FONT_URL = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
 
 /**
  * The owner's back office at /admin (not linked anywhere, not indexed):
- * review postcards, clean up the walls and publish site content.
+ * an overview, postcard review, wall clean-up, publishing content, security
+ * alerts and account settings. It shows on its own, without the site's
+ * navbar, footer or paint tools (see App), in a look of its own.
  */
 @Component({
   selector: 'app-admin-page',
-  imports: [FormsModule, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings, SecurityAlerts],
+  imports: [FormsModule, RouterLink, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings, SecurityAlerts],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <section class="section">
-      <div class="container narrow">
-        <header class="section-head">
-          <span class="eyebrow">Studio office</span>
-          <h2>Behind the <em>easel</em></h2>
-        </header>
-
-        @if (!apiUp) {
-          <div class="card panel">
-            <h3>The backend isn't running here</h3>
-            <p class="muted">
-              The admin works on the live site, or locally with <code>npm run api</code> (see README).
-            </p>
-          </div>
-        } @else if (!session.signedIn()) {
-          <form class="card panel login" (ngSubmit)="login()">
-            @if (mode() === 'password') {
-              <label>
-                <span>Username</span>
-                <input
-                  name="username"
-                  autocomplete="username"
-                  autocapitalize="none"
-                  spellcheck="false"
-                  [ngModel]="usernameInput()"
-                  (ngModelChange)="usernameInput.set($event)"
-                  required
-                />
-              </label>
-              <label>
-                <span>Password</span>
-                <input
-                  type="password"
-                  name="password"
-                  autocomplete="current-password"
-                  [ngModel]="passwordInput()"
-                  (ngModelChange)="passwordInput.set($event)"
-                  required
-                />
-              </label>
-            } @else {
-              <p class="muted">
-                The recovery key is your old admin key. It only signs you in to set up your username and password,
-                or to choose a new password if you forgot it.
-              </p>
-              <label>
-                <span>Recovery key</span>
-                <input
-                  type="password"
-                  name="key"
-                  autocomplete="off"
-                  [ngModel]="keyInput()"
-                  (ngModelChange)="keyInput.set($event)"
-                  required
-                />
-              </label>
-            }
-            <button type="submit" class="btn" [disabled]="busy() || !canSubmit() || submitLocked()">
-              {{ busy() ? 'Checking…' : 'Open the office' }}
-            </button>
-            <button type="button" class="link" (click)="switchMode()">
-              {{ mode() === 'password' ? 'Forgot your password, or first time? Use the recovery key' : 'Back to username and password' }}
-            </button>
-            @if (lockText(); as text) {
-              <p class="error" role="alert">{{ text }}</p>
-            } @else if (error()) {
-              <p class="error" role="alert">{{ error() }}</p>
-            }
-          </form>
-        } @else {
-          <nav class="tabs" aria-label="Admin sections">
-            <button type="button" [class.active]="tab() === 'postcards'" (click)="tab.set('postcards')">
-              <app-icon name="mail" /> Postcards
-            </button>
-            <button type="button" [class.active]="tab() === 'walls'" (click)="tab.set('walls')">
-              <app-icon name="brush" /> Walls
-            </button>
-            <button type="button" [class.active]="tab() === 'content'" (click)="tab.set('content')">
-              <app-icon name="edit" /> Content
-            </button>
-            <button type="button" [class.active]="tab() === 'account'" (click)="tab.set('account')">
-              <app-icon name="user" /> Account
-            </button>
-            <button type="button" [class.active]="tab() === 'security'" (click)="tab.set('security')">
-              <app-icon name="shield" /> Security
-              @if (unseenSecurity()) {
-                <span class="badge" [attr.aria-label]="unseenSecurity() + ' new'">{{ unseenSecurity() }}</span>
-              }
-            </button>
-            <button
-              type="button"
-              class="bell"
-              [attr.aria-pressed]="alerts.enabled()"
-              (click)="toggleBell()"
-              title="The postcard bell shows on this device when postcards are waiting"
-            >
-              <app-icon name="bell" /> Bell on this device: {{ alerts.enabled() ? 'on' : 'off' }}
-            </button>
-            <button type="button" class="out" (click)="session.logout()">Sign out</button>
-          </nav>
-
-          @if (unseenSecurity() && tab() !== 'security') {
-            <div class="alert-banner" role="status">
-              <app-icon name="shield" />
-              <span>
-                <strong>{{ unseenSecurity() }} new security alert{{ unseenSecurity() === 1 ? '' : 's' }}</strong>
-                — someone got the sign-in wrong too many times.
-              </span>
-              <button type="button" class="btn btn-ghost" (click)="tab.set('security')">View</button>
-            </div>
-          }
-
-          <div class="card panel">
-            @switch (tab()) {
-              @case ('postcards') {
-                <app-postcard-queue />
-              }
-              @case ('walls') {
-                <app-wall-marks />
-              }
-              @case ('content') {
-                <app-content-publish />
-              }
-              @case ('account') {
-                <app-account-settings />
-              }
-              @case ('security') {
-                <app-security-alerts (read)="unseenSecurity.set(0)" />
-              }
-            }
-          </div>
-        }
-      </div>
-    </section>
-  `,
-  styles: `
-    .narrow {
-      max-width: 980px;
-    }
-    .panel {
-      display: grid;
-      gap: 14px;
-      padding: clamp(16px, 3vw, 28px);
-    }
-    .panel h3 {
-      margin: 0;
-    }
-    .muted {
-      margin: 0;
-      color: var(--muted);
-    }
-    .login {
-      max-width: 420px;
-    }
-    label {
-      display: grid;
-      gap: 6px;
-    }
-    label span {
-      font-size: 0.75rem;
-      font-weight: 700;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    input {
-      height: 46px;
-      padding: 0 14px;
-      border: 2px solid var(--ink);
-      border-radius: 12px;
-      background: var(--paper);
-      color: var(--ink);
-      font: inherit;
-    }
-    .link {
-      justify-self: start;
-      padding: 0;
-      border: 0;
-      background: none;
-      color: var(--muted);
-      font: inherit;
-      font-size: 0.9rem;
-      text-decoration: underline;
-      text-underline-offset: 3px;
-      cursor: pointer;
-    }
-    .error {
-      margin: 0;
-      padding: 10px 14px;
-      border-radius: 10px;
-      background: #c0392b;
-      color: #fff;
-    }
-    .badge {
-      margin-left: 6px;
-      padding: 0 7px;
-      border-radius: 99px;
-      background: #d9480f;
-      color: #fff;
-      font-size: 0.75rem;
-      font-weight: 700;
-    }
-    .alert-banner {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 10px 14px;
-      margin-bottom: 18px;
-      padding: 12px 16px;
-      border: 2px solid var(--ink);
-      border-radius: 14px;
-      background: #fdebd0;
-      color: #161513;
-    }
-    .alert-banner span {
-      flex: 1 1 220px;
-    }
-    .alert-banner .btn {
-      color: #161513;
-      border-color: #161513;
-    }
-    .tabs {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 18px;
-    }
-    .tabs button {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      min-height: 42px;
-      padding: 0 18px;
-      border: 2px solid var(--ink);
-      border-radius: 999px;
-      background: var(--paper);
-      color: var(--ink);
-      font: inherit;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .tabs button.active {
-      background: var(--ink);
-      color: var(--paper);
-    }
-    .tabs .bell {
-      margin-left: auto;
-      border-style: dashed;
-    }
-    .tabs .bell[aria-pressed='true'] {
-      border-style: solid;
-    }
-    .tabs .out {
-      border-style: dashed;
-    }
-  `,
+  templateUrl: './admin-page.html',
+  styleUrl: './admin-page.scss',
 })
 export class AdminPage {
   protected readonly session = inject(AdminSession);
   protected readonly alerts = inject(PostcardAlerts);
   protected readonly apiUp = inject(ApiStatus).available();
-  protected readonly tab = signal<Tab>('postcards');
-  protected readonly mode = signal<'password' | 'key'>('password');
+  private readonly content = inject(ContentStore).content;
+
+  protected readonly tabs: { id: Tab; label: string; icon: IconName }[] = [
+    { id: 'overview', label: 'Overview', icon: 'overview' },
+    { id: 'postcards', label: 'Postcards', icon: 'mail' },
+    { id: 'walls', label: 'Walls', icon: 'brush' },
+    { id: 'content', label: 'Content', icon: 'edit' },
+    { id: 'security', label: 'Security', icon: 'shield' },
+    { id: 'account', label: 'Account', icon: 'user' },
+  ];
+  protected readonly tab = signal<Tab>('overview');
+  protected readonly title = computed(() => this.tabs.find((t) => t.id === this.tab())?.label ?? '');
+  protected readonly siteName = computed(() => `${this.content().name.trim().split(/\s+/)[0] || 'My'}'s Studio`);
+
+  /** Counts for the Overview tiles and the sidebar badges. */
+  protected readonly summary = signal<Summary | null>(null);
+  /** Security alerts not yet opened (badge, banner and Overview tile). */
+  protected readonly unseenSecurity = signal(0);
+  protected readonly wallTotal = computed(() => {
+    const w = this.summary()?.walls;
+    return w ? w.mural + w.splashes : null;
+  });
+  protected readonly newestText = computed(() => {
+    const at = this.summary()?.postcards.newestPending;
+    return at ? `newest ${ago(at, this.now())}` : 'nothing waiting';
+  });
+
+  /** The live clock (ticks every second) and the auto-refresh. */
+  protected readonly now = signal(Date.now());
+  protected readonly clockText = computed(() =>
+    new Intl.DateTimeFormat(undefined, {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+    }).format(this.now()),
+  );
+  /** Goes up on every refresh; the open tab's list reloads when it changes. */
+  protected readonly refreshTick = signal(0);
+  protected readonly lastUpdated = signal<number | null>(null);
+  protected readonly refreshing = signal(false);
+  protected readonly updatedText = computed(() => {
+    const at = this.lastUpdated();
+    return at ? new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' }).format(at) : '…';
+  });
+  private lastRefresh = 0;
+
+  // Sign-in screen: signing in, or the recovery form (first set-up / forgotten password).
+  protected readonly mode = signal<'signin' | 'recover'>('signin');
+  /** Whether a login exists yet; null while checking (or if the check failed). */
+  protected readonly setUp = signal<boolean | null>(null);
   protected readonly usernameInput = signal('');
   protected readonly passwordInput = signal('');
   protected readonly keyInput = signal('');
+  protected readonly confirmInput = signal('');
+  protected readonly passwordMin = PASSWORD_MIN;
   protected readonly busy = signal(false);
   protected readonly error = signal('');
-  /** Security alerts not yet opened (badge on the Security tab, banner above the panel). */
-  protected readonly unseenSecurity = signal(0);
   /** A sign-in lockout from the server: when it ends, and whether it covers this network or the whole site. */
   private readonly lock = signal<{ until: number; scope: 'network' | 'site' } | null>(null);
-  private readonly now = signal(Date.now());
-  private lockTimer?: ReturnType<typeof setInterval>;
   /** Live countdown text while locked out. */
   protected readonly lockText = computed(() => {
     const lock = this.lock();
@@ -303,88 +114,144 @@ export class AdminPage {
     const wait = waitText(lock.until - this.now());
     return lock.scope === 'network'
       ? `Too many wrong tries from this network — please try again in ${wait}.`
-      : `Too many wrong sign-ins on this site right now, so password sign-in is paused for ${wait}. You can still sign in with your recovery key.`;
+      : `Too many wrong sign-ins on this site right now, so password sign-in is paused for ${wait}. If this is you, choose "Forgot password?" and use your recovery key.`;
   });
-  /** A network lock blocks both ways in; a site-wide lock only blocks the password (the recovery key still works). */
+  /** A network lock blocks both forms; a site-wide lock only blocks signing in (the recovery form still works). */
   protected readonly submitLocked = computed(() => {
     const lock = this.lock();
-    return !!lock && (lock.scope === 'network' || this.mode() === 'password');
+    return !!lock && (lock.scope === 'network' || this.mode() === 'signin');
   });
 
   constructor() {
     const meta = inject(Meta);
     meta.updateTag({ name: 'robots', content: 'noindex, nofollow' });
+    const doc = inject(DOCUMENT);
+    // One timer: the clock, the end of a sign-in lockout, and the auto-refresh.
+    const clock = setInterval(() => {
+      const now = Date.now();
+      this.now.set(now);
+      const lock = this.lock();
+      if (lock && now >= lock.until) {
+        this.lock.set(null);
+        this.error.set('');
+      }
+      if (this.session.signedIn() && doc.visibilityState === 'visible' && now - this.lastRefresh >= REFRESH_EVERY_MS) {
+        void this.refresh();
+      }
+    }, 1000);
+    // Coming back to the tab: catch up straight away.
+    const onWake = () => {
+      if (doc.visibilityState === 'visible' && this.session.signedIn()) void this.refresh();
+    };
+    doc.addEventListener('visibilitychange', onWake);
+    // Closing or reloading the tab ends the sign-in on the server too.
+    const onLeave = () => this.session.logoutOnUnload();
+    doc.defaultView?.addEventListener('pagehide', onLeave);
     inject(DestroyRef).onDestroy(() => {
       meta.removeTag('name="robots"');
-      clearInterval(this.lockTimer);
+      clearInterval(clock);
+      doc.removeEventListener('visibilitychange', onWake);
+      doc.defaultView?.removeEventListener('pagehide', onLeave);
+      // Leaving the admin page (e.g. "View site") signs out: coming back starts at the sign-in screen.
+      this.session.logout();
     });
+    loadFont(doc);
+
     if (this.apiUp) {
-      void this.session.resume().then(() => {
-        if (this.session.signedIn() && !this.session.username()) this.tab.set('account');
+      void this.session.isSetUp().then((setUp) => {
+        this.setUp.set(setUp);
+        if (setUp === false) this.mode.set('recover');
       });
     }
     // Clicking the bell (even from inside the office) opens the Security tab when there are
     // security alerts, otherwise the Postcards tab.
+    // (Before signing in, the request waits until the sign-in succeeds.)
     const opened = this.alerts.reviewRequests();
-    // Arriving from the bell with security alerts waiting: start on the Security tab.
-    if (this.alerts.requestedTab() === 'security') this.openRequestedTab();
     effect(() => {
-      if (this.session.signedIn()) void this.loadSecurityCount();
+      if (this.session.signedIn()) untracked(() => void this.loadSummary());
     });
     effect(() => {
       if (this.alerts.reviewRequests() !== opened) untracked(() => this.openRequestedTab());
     });
   }
 
-  /** Switches the postcard bell on or off for this device. */
-  protected async toggleBell(): Promise<void> {
-    if (this.alerts.enabled()) this.alerts.switchOff();
-    else await this.alerts.switchOn(this.session);
+  /** Sidebar badge: waiting postcards and unread security alerts. */
+  protected badge(id: Tab): number {
+    if (id === 'postcards') return this.summary()?.postcards.pending ?? 0;
+    if (id === 'security') return this.unseenSecurity();
+    return 0;
   }
 
-  /** Opens the tab the bell asked for, once (a later visit starts on Postcards as usual). */
+  protected async loadSummary(): Promise<void> {
+    this.lastRefresh = Date.now();
+    const res = await this.session.call<Summary>('/admin/summary');
+    if (!res.ok) return;
+    this.summary.set(res.data);
+    this.lastUpdated.set(Date.now());
+    if (this.tab() !== 'security') this.unseenSecurity.set(res.data.security.unseen);
+  }
+
+  /** Reloads the counts and the open tab's list (every 30 seconds, on returning to the tab, or by hand). */
+  protected async refresh(): Promise<void> {
+    if (this.refreshing()) return;
+    this.refreshing.set(true);
+    this.refreshTick.update((n) => n + 1);
+    await this.loadSummary();
+    this.refreshing.set(false);
+  }
+
+  protected securityRead(): void {
+    this.unseenSecurity.set(0);
+  }
+
+  /** Opens the tab the bell asked for, once (a later visit starts on the Overview as usual). */
   private openRequestedTab(): void {
-    this.tab.set(this.alerts.requestedTab());
-    this.alerts.requestedTab.set('postcards');
+    if (!this.session.signedIn()) return;
+    const requested = this.alerts.requestedTab();
+    if (requested) this.tab.set(requested);
+    this.alerts.requestedTab.set(null);
   }
 
-  private async loadSecurityCount(): Promise<void> {
-    const res = await this.session.call<{ unseen: number }>('/admin/security');
-    if (res.ok && this.tab() !== 'security') this.unseenSecurity.set(res.data.unseen);
-  }
-
-  /** Shows the lockout with a countdown, greying out the button until it ends. */
+  /** Shows the lockout with a countdown (the clock ticks it), greying out the button until it ends. */
   private startLock(until: number, scope: 'network' | 'site'): void {
-    clearInterval(this.lockTimer);
     this.now.set(Date.now());
     this.lock.set({ until, scope });
-    this.lockTimer = setInterval(() => {
-      this.now.set(Date.now());
-      if (Date.now() >= until) {
-        clearInterval(this.lockTimer);
-        this.lock.set(null);
-        this.error.set('');
-      }
-    }, 1000);
   }
 
   protected canSubmit(): boolean {
-    return this.mode() === 'key' ? !!this.keyInput().trim() : !!this.usernameInput().trim() && !!this.passwordInput();
+    if (this.mode() === 'signin') return !!this.usernameInput().trim() && !!this.passwordInput();
+    return !!this.keyInput().trim() && !!this.usernameInput().trim() && !!this.passwordInput() && !!this.confirmInput();
   }
 
   protected switchMode(): void {
-    this.mode.set(this.mode() === 'password' ? 'key' : 'password');
+    this.mode.set(this.mode() === 'signin' ? 'recover' : 'signin');
+    this.passwordInput.set('');
+    this.confirmInput.set('');
+    this.keyInput.set('');
     this.error.set('');
   }
 
-  protected async login(): Promise<void> {
-    this.busy.set(true);
+  protected async submit(): Promise<void> {
     this.error.set('');
-    const res = await this.session.login(
-      this.mode() === 'key'
-        ? { key: this.keyInput().trim() }
-        : { username: this.usernameInput().trim(), password: this.passwordInput() },
-    );
+    const recovering = this.mode() === 'recover';
+    if (recovering) {
+      if (this.passwordInput().length < PASSWORD_MIN) {
+        this.error.set(`Passwords need at least ${PASSWORD_MIN} characters.`);
+        return;
+      }
+      if (this.passwordInput() !== this.confirmInput()) {
+        this.error.set("The two passwords don't match.");
+        return;
+      }
+    }
+    this.busy.set(true);
+    const res = recovering
+      ? await this.session.recover({
+          key: this.keyInput().trim(),
+          username: this.usernameInput().trim(),
+          password: this.passwordInput(),
+        })
+      : await this.session.login(this.usernameInput().trim(), this.passwordInput());
     this.busy.set(false);
     if (!res.ok) {
       this.error.set(res.reason);
@@ -392,15 +259,30 @@ export class AdminPage {
       if (res.status === 429 && typeof retryAt === 'number') {
         this.startLock(retryAt, res.details?.['scope'] === 'site' ? 'site' : 'network');
       }
-      // No username and password yet: the recovery key is the way in.
-      if (res.status === 409) this.mode.set('key');
+      // No login yet: creating one with the recovery key is the way in.
+      if (res.status === 409) {
+        this.setUp.set(false);
+        this.mode.set('recover');
+      }
       return;
     }
     this.passwordInput.set('');
+    this.confirmInput.set('');
     this.keyInput.set('');
-    // First time in: go straight to setting up the username and password.
-    if (!res.data.username) this.tab.set('account');
+    this.setUp.set(true);
+    this.mode.set('signin');
+    this.tab.set('overview');
+    if (this.alerts.requestedTab()) this.openRequestedTab();
   }
+}
+
+function loadFont(doc: Document): void {
+  if (doc.getElementById('admin-font')) return;
+  const link = doc.createElement('link');
+  link.id = 'admin-font';
+  link.rel = 'stylesheet';
+  link.href = FONT_URL;
+  doc.head.appendChild(link);
 }
 
 /** "12 minutes", "1 minute" or "45 seconds" until a lockout ends. */
@@ -409,4 +291,15 @@ function waitText(ms: number): string {
   if (seconds < 60) return seconds === 1 ? '1 second' : `${seconds} seconds`;
   const minutes = Math.ceil(seconds / 60);
   return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+}
+
+/** "just now", "5 minutes ago", "3 hours ago", "2 days ago". */
+function ago(at: number, now: number): string {
+  const minutes = Math.round((now - at) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'} ago`;
 }

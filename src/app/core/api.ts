@@ -65,13 +65,27 @@ export type ApiResult<T> =
   /** `details`: any other fields of the error reply (e.g. `retryAt` when a lockout ends). */
   | { ok: false; status: number; reason: string; details?: Record<string, unknown> };
 
-/** fetch() for /api with JSON in and out, and friendly error messages. */
+/** How long a request may take before giving up with an error (the server is stuck or very slow). */
+const REQUEST_TIMEOUT_MS = 20_000;
+
+/**
+ * fetch() for /api with JSON in and out, and friendly error messages. A
+ * request that gets no answer within `timeoutMs` is cancelled and reported as
+ * an error, so a stuck server never leaves a button spinning for ever.
+ */
 export async function api<T>(
   path: string,
-  init: { method?: string; body?: unknown; key?: string } = {},
+  init: { method?: string; body?: unknown; key?: string; timeoutMs?: number } = {},
 ): Promise<ApiResult<T>> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, init.timeoutMs ?? REQUEST_TIMEOUT_MS);
   try {
     const res = await fetch(`${API}${path}`, {
+      signal: controller.signal,
       method: init.method ?? 'GET',
       headers: {
         ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
@@ -90,7 +104,12 @@ export async function api<T>(
     }
     return { ok: true, data: data as T };
   } catch {
+    if (timedOut) {
+      return { ok: false, status: 0, reason: "The server didn't answer in time — please try again in a moment." };
+    }
     networkErrorListener?.();
     return { ok: false, status: 0, reason: 'You seem to be offline — please try again.' };
+  } finally {
+    clearTimeout(timer);
   }
 }

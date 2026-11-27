@@ -7,12 +7,15 @@ import {
   Session,
   USERNAME,
   checkPassword,
+  endAllSessions,
   endOtherSessions,
   endSession,
   getAccount,
   normaliseUsername,
+  otherSessions,
   requireSession,
   saveAccount,
+  saveUsername,
   startSession,
 } from './auth';
 import { HttpError, json, readJson, safeEqual, visitorHash } from './http';
@@ -25,10 +28,15 @@ const MAX_CONTENT_BYTES = 200_000;
  * Owner-only routes. Sign in first (see auth.ts), then send the session
  * token as "Authorization: Bearer <token>".
  *
- * POST   /api/admin/login             { username, password } or { key } (the ADMIN_KEY recovery key)
+ * GET    /api/admin/status            → { setUp }: whether a login exists yet (no sign-in needed)
+ * POST   /api/admin/login             { username, password }
+ * POST   /api/admin/recover           { key, username, password }: first set-up or forgotten password,
+ *                                      with the ADMIN_KEY recovery key; signs in with the new login
  * POST   /api/admin/logout
- * GET    /api/admin/account           → { username (null until set up), via: 'password' | 'key' }
- * PUT    /api/admin/account           { username, password, currentPassword? }
+ * GET    /api/admin/account           → { username, passwordChangedAt, signedInAt, otherDevices }
+ * PUT    /api/admin/account           { currentPassword, password?, username? }
+ * POST   /api/admin/sessions/others   (signs out every other device)
+ * GET    /api/admin/summary           → counts for the Overview tab and sidebar
  * GET    /api/admin/security          → { events, unseen }: sign-in lockouts (see lockout.ts)
  * POST   /api/admin/security/seen     (marks every alert as read)
  * GET    /api/admin/alert-key         (the read-only key for the postcard bell, see alerts.ts)
@@ -45,7 +53,9 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
   const [area, id, sub] = rest;
   const method = req.method;
 
+  if (area === 'status' && method === 'GET') return json({ setUp: !!(await getAccount(env)) });
   if (area === 'login' && method === 'POST') return login(req, env);
+  if (area === 'recover' && method === 'POST') return recover(req, env);
   const session = await requireSession(req, env);
 
   if (area === 'logout' && method === 'POST') {
@@ -54,9 +64,38 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
   }
   if (area === 'account' && method === 'GET') {
     const account = await getAccount(env);
-    return json({ username: account?.username ?? null, via: session.via });
+    return json({
+      username: account?.username ?? null,
+      passwordChangedAt: account?.updated_at ?? null,
+      signedInAt: session.createdAt,
+      otherDevices: await otherSessions(env, session),
+    });
   }
   if (area === 'account' && method === 'PUT') return updateAccount(req, env, session);
+  if (area === 'sessions' && id === 'others' && method === 'POST') {
+    await endOtherSessions(env, session);
+    return json({ ok: true });
+  }
+  if (area === 'summary' && method === 'GET') {
+    const [cards, mural, splashes, unseen] = await env.DB.batch([
+      env.DB.prepare('SELECT status, COUNT(*) AS n, MAX(created_at) AS newest FROM postcards GROUP BY status'),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM mural_claims'),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM splashes'),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM admin_events WHERE seen_at IS NULL'),
+    ]);
+    const byStatus = new Map((cards.results as { status: string; n: number; newest: number }[]).map((r) => [r.status, r]));
+    const count = (r: D1Result) => (r.results[0] as { n: number } | undefined)?.n ?? 0;
+    return json({
+      postcards: {
+        pending: byStatus.get('pending')?.n ?? 0,
+        approved: byStatus.get('approved')?.n ?? 0,
+        hidden: byStatus.get('hidden')?.n ?? 0,
+        newestPending: byStatus.get('pending')?.newest ?? null,
+      },
+      walls: { mural: count(mural), splashes: count(splashes) },
+      security: { unseen: count(unseen) },
+    });
+  }
   if (area === 'security' && !id && method === 'GET') {
     const { results } = await env.DB.prepare(
       'SELECT id, kind, network, via, created_at, seen_at FROM admin_events ORDER BY id DESC LIMIT 100',
@@ -134,31 +173,16 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
 }
 
 /**
- * POST /api/admin/login: username + password, or the recovery key. Wrong tries
- * count towards the lockouts (see lockout.ts); a correct one clears this
- * network's count.
+ * POST /api/admin/login: username and password. Wrong tries count towards the
+ * lockouts (see lockout.ts); a correct one clears this network's count.
  */
 async function login(req: Request, env: Env): Promise<Response> {
   const who = await visitorHash(req, env);
   const body = await readJson(req);
   const account = await getAccount(env);
-
-  if (typeof body['key'] === 'string') {
-    if (!env.ADMIN_KEY) throw new HttpError(503, 'There is no recovery key: add the ADMIN_KEY secret.');
-    const before = await checkLocks(env, who, false);
-    if (!safeEqual(body['key'], env.ADMIN_KEY)) {
-      throw new HttpError(401, await recordFailure(env, who, before, 'Wrong recovery key', 'key'));
-    }
-    await clearFailures(env, who);
-    return json({ token: await startSession(env, 'key'), username: account?.username ?? null, via: 'key' });
-  }
-
   if (!account) {
     if (!env.ADMIN_KEY) throw new HttpError(503, 'Admin is not set up yet: add the ADMIN_KEY secret.');
-    throw new HttpError(
-      409,
-      'No username and password yet. Sign in once with your recovery key (your old admin key), then set them up on the Account tab.',
-    );
+    throw new HttpError(409, 'There is no login yet. Create one with your recovery key first.');
   }
   const before = await checkLocks(env, who, true);
   const username = normaliseUsername(body['username']);
@@ -167,38 +191,68 @@ async function login(req: Request, env: Env): Promise<Response> {
     throw new HttpError(401, await recordFailure(env, who, before, 'Wrong username or password', 'password'));
   }
   await clearFailures(env, who);
-  return json({ token: await startSession(env, 'password'), username: account.username, via: 'password' });
+  return json({ token: await startSession(env), username: account.username });
 }
 
 /**
- * PUT /api/admin/account: sets or changes the username and password.
- * Changing them needs the current password, unless this sign-in used the
- * recovery key (first set-up, or a forgotten password). Every other device
- * is signed out afterwards, and the postcard bell gets a new key.
+ * POST /api/admin/recover: the recovery key plus a new username and password.
+ * Creates the login the first time, or replaces a forgotten password. Every
+ * device is signed out, then this one is signed in with the new login. It
+ * still works while password sign-in is paused site-wide, so nobody can lock
+ * the owner out; a wrong key counts towards this network's lockout.
  */
-async function updateAccount(req: Request, env: Env, session: Session): Promise<Response> {
+async function recover(req: Request, env: Env): Promise<Response> {
+  if (!env.ADMIN_KEY) throw new HttpError(503, 'There is no recovery key: add the ADMIN_KEY secret.');
+  const who = await visitorHash(req, env);
   const body = await readJson(req);
   const username = normaliseUsername(body['username']);
   const password = typeof body['password'] === 'string' ? body['password'] : '';
+  checkNewLogin(username, password);
+  const before = await checkLocks(env, who, false);
+  if (typeof body['key'] !== 'string' || !safeEqual(body['key'], env.ADMIN_KEY)) {
+    throw new HttpError(401, await recordFailure(env, who, before, 'Wrong recovery key', 'key'));
+  }
+  await clearFailures(env, who);
+  await saveAccount(env, username, password);
+  await endAllSessions(env);
+  return json({ token: await startSession(env), username });
+}
+
+/**
+ * PUT /api/admin/account: changes the password and/or the username. Always
+ * needs the current password. A new password signs out every other device
+ * (and gives the postcard bell a new key).
+ */
+async function updateAccount(req: Request, env: Env, session: Session): Promise<Response> {
+  const body = await readJson(req);
+  const account = await getAccount(env);
+  if (!account) throw new HttpError(409, 'There is no login yet. Create one with your recovery key first.');
+  const newPassword = typeof body['password'] === 'string' ? body['password'] : null;
+  const username = body['username'] === undefined ? account.username : normaliseUsername(body['username']);
+  checkNewLogin(username, newPassword ?? 'x'.repeat(PASSWORD_MIN));
+
+  const who = await visitorHash(req, env);
+  const before = await checkLocks(env, who, true);
+  const current = typeof body['currentPassword'] === 'string' ? body['currentPassword'] : '';
+  if (!(await checkPassword(account, account.username, current))) {
+    throw new HttpError(403, await recordFailure(env, who, before, 'Your current password is wrong', 'current-password'));
+  }
+  await clearFailures(env, who);
+
+  if (newPassword !== null) {
+    await saveAccount(env, username, newPassword);
+    await endOtherSessions(env, session);
+  } else if (username !== account.username) {
+    await saveUsername(env, username);
+  }
+  return json({ ok: true, username });
+}
+
+function checkNewLogin(username: string, password: string): void {
   if (!USERNAME.test(username)) {
     throw new HttpError(400, 'Usernames are 3–32 characters: letters, numbers, dots, dashes or underscores.');
   }
   if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) {
     throw new HttpError(400, `Passwords need ${PASSWORD_MIN}–${PASSWORD_MAX} characters.`);
   }
-
-  const account = await getAccount(env);
-  if (account && session.via === 'password') {
-    const who = await visitorHash(req, env);
-    const before = await checkLocks(env, who, true);
-    const current = typeof body['currentPassword'] === 'string' ? body['currentPassword'] : '';
-    if (!(await checkPassword(account, account.username, current))) {
-      throw new HttpError(403, await recordFailure(env, who, before, 'Your current password is wrong', 'current-password'));
-    }
-    await clearFailures(env, who);
-  }
-
-  await saveAccount(env, username, password);
-  await endOtherSessions(env, session);
-  return json({ ok: true, username });
 }

@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { api } from '@core/api';
 import { MURAL } from '@shared/art/mural';
 import { AdminSession } from '../admin-session';
@@ -15,27 +15,32 @@ interface Mark {
   createdAt: number;
 }
 
-/** Every mural shape and splash, newest first, with a delete button for clean-up. */
+/** Every mural shape and splash, newest first (filter by wall), with a remove button for clean-up. */
 @Component({
   selector: 'app-wall-marks',
   imports: [DatePipe, ConfirmButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <div class="seg" role="tablist" aria-label="Which wall">
+      @for (f of filters; track f.id) {
+        <button type="button" role="tab" [class.on]="filter() === f.id" [attr.aria-selected]="filter() === f.id" (click)="filter.set(f.id)">
+          {{ f.label }} {{ countOf(f.id) }}
+        </button>
+      }
+    </div>
     @if (error()) {
       <p class="error" role="alert">{{ error() }}</p>
     }
-    @if (!marks().length) {
-      <p class="muted">Nobody has painted the walls yet.</p>
+    @if (!shown().length) {
+      <p class="muted">Nobody has painted {{ filter() === 'all' ? 'the walls' : filter() === 'mural' ? 'the mural' : 'the splash wall' }} yet.</p>
     } @else {
       <ul class="rows">
-        @for (m of marks(); track m.id) {
+        @for (m of shown(); track m.id) {
           <li>
             <span class="dot" [style.background]="m.color"></span>
             <span class="who">
-              <strong>{{ m.name }}</strong>
-              <span class="muted">
-                {{ m.label }}{{ m.place ? ' · ' + m.place : '' }} · {{ m.createdAt | date: 'medium' }}
-              </span>
+              <b>{{ m.name }}</b>
+              <span class="muted">{{ m.label }}{{ m.place ? ' · ' + m.place : '' }} · {{ m.createdAt | date: 'd MMM, h:mm a' }}</span>
             </span>
             <app-confirm-button label="Remove" (confirmed)="remove(m)" />
           </li>
@@ -47,26 +52,55 @@ interface Mark {
 })
 export class WallMarks {
   private readonly session = inject(AdminSession);
+  /** A mark was removed (so the Overview counts can refresh). */
+  readonly changed = output<void>();
+  /** Goes up when the office refreshes: reload quietly. */
+  readonly refresh = input(0);
+  protected readonly filters = [
+    { id: 'all', label: 'All' },
+    { id: 'mural', label: 'Mural' },
+    { id: 'splashes', label: 'Splashes' },
+  ] as const;
+  protected readonly filter = signal<'all' | 'mural' | 'splashes'>('all');
   protected readonly marks = signal<Mark[]>([]);
+  protected readonly shown = computed(() => {
+    const f = this.filter();
+    return f === 'all' ? this.marks() : this.marks().filter((m) => m.kind === f);
+  });
   protected readonly error = signal('');
 
   constructor() {
     void this.load();
+    let first = true;
+    effect(() => {
+      this.refresh();
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() => void this.load(true));
+    });
   }
 
   protected async remove(mark: Mark): Promise<void> {
     const res = await this.session.call(`/admin/${mark.kind}/${mark.id}`, { method: 'DELETE' });
     if (!res.ok) return this.error.set(res.reason);
     this.marks.update((list) => list.filter((m) => m.id !== mark.id));
+    this.changed.emit();
   }
 
-  private async load(): Promise<void> {
+  protected countOf(f: 'all' | 'mural' | 'splashes'): number {
+    return f === 'all' ? this.marks().length : this.marks().filter((m) => m.kind === f).length;
+  }
+
+  private async load(quiet = false): Promise<void> {
     type Row = Omit<Mark, 'kind' | 'label'> & { regionId?: string };
     const [mural, splashes] = await Promise.all([api<Row[]>('/mural'), api<Row[]>('/splashes')]);
     if (!mural.ok || !splashes.ok) {
-      this.error.set('Could not load the walls.');
+      if (!quiet) this.error.set('Could not load the walls.');
       return;
     }
+    this.error.set('');
     const shapeLabel = new Map(MURAL.shapes.map((s) => [s.id, s.label]));
     this.marks.set(
       [

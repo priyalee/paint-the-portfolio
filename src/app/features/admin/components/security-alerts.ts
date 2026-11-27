@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { PostcardAlerts } from '@core/postcard-alerts';
 import { Icon } from '@shared/ui/icon';
 import { AdminSession } from '../admin-session';
@@ -32,24 +32,22 @@ interface SecurityEvent {
     } @else if (!events().length) {
       <p class="muted">No security alerts. Nobody has been locked out of the office.</p>
     } @else {
-      <p class="muted">
-        Wrong sign-in tries never reveal your password, and every lock lifts by itself. If these weren't you, a
-        longer password makes guessing hopeless (Account tab).
-      </p>
       <ul class="rows">
         @for (e of events(); track e.id) {
-          <li [class.new]="!e.seen">
+          <li>
             <span class="sec-icon" [class.serious]="e.kind === 'site-pause'"><app-icon name="shield" /></span>
             <span class="who">
-              <strong>{{ title(e) }}</strong>
-              <span class="muted">{{ detail(e) }} · {{ e.createdAt | date: 'medium' }}</span>
+              <b>{{ title(e) }}</b>
+              <span class="muted">{{ detail(e) }} · {{ e.createdAt | date: 'd MMM, h:mm a' }}</span>
             </span>
-            @if (!e.seen) {
-              <span class="tag">New</span>
-            }
+            <span class="chip" [class.new]="!e.seen">{{ e.seen ? 'Read' : 'New' }}</span>
           </li>
         }
       </ul>
+      <p class="muted">
+        Wrong tries never reveal your password, and every lock lifts by itself. If these weren't you, a longer password
+        makes guessing hopeless (Account).
+      </p>
     }
   `,
   styleUrl: './admin-panel.scss',
@@ -57,26 +55,16 @@ interface SecurityEvent {
     .sec-icon {
       display: grid;
       place-items: center;
-      width: 34px;
-      height: 34px;
+      width: 36px;
+      height: 36px;
       flex: none;
-      border: 2px solid var(--ink);
-      border-radius: 50%;
-      background: #f5b041;
-      color: #161513;
+      border-radius: 12px;
+      background: var(--warn-bg);
+      color: var(--warn-text);
     }
     .sec-icon.serious {
-      background: #c0392b;
-      color: #fff;
-    }
-    .tag {
-      flex: none;
-      padding: 2px 10px;
-      border-radius: 99px;
-      background: #d9480f;
-      color: #fff;
-      font-size: 0.75rem;
-      font-weight: 700;
+      background: var(--error-bg);
+      color: var(--error-text);
     }
   `,
 })
@@ -85,12 +73,23 @@ export class SecurityAlerts {
   private readonly alerts = inject(PostcardAlerts);
   /** Tells the admin page the alerts were read (to clear its badge and banner). */
   readonly read = output<void>();
+  /** Goes up when the office refreshes: reload quietly. */
+  readonly refresh = input(0);
   protected readonly events = signal<SecurityEvent[]>([]);
   protected readonly loading = signal(true);
   protected readonly error = signal('');
 
   constructor() {
     void this.load();
+    let first = true;
+    effect(() => {
+      this.refresh();
+      if (first) {
+        first = false;
+        return;
+      }
+      untracked(() => void this.load());
+    });
   }
 
   protected title(e: SecurityEvent): string {
@@ -100,7 +99,7 @@ export class SecurityAlerts {
   }
 
   protected detail(e: SecurityEvent): string {
-    if (e.kind === 'site-pause') return '50 wrong tries in an hour from different networks — your recovery key still worked';
+    if (e.kind === 'site-pause') return '50 wrong tries in an hour from different networks — password sign-in was paused (a reset with your recovery key still works)';
     const tried = e.via === 'key' ? 'the recovery key' : e.via === 'current-password' ? 'your current password (Account tab)' : 'the password';
     return `Network #${e.network} · guessing ${tried}`;
   }

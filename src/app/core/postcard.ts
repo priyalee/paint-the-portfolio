@@ -224,6 +224,7 @@ export class Postcard {
     try {
       const res = await api('/postcards', {
         method: 'POST',
+        timeoutMs: 60_000,
         body: {
           id: crypto.randomUUID?.() ?? String(Date.now()),
           image: toJpeg(this.front),

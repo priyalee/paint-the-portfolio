@@ -1,4 +1,4 @@
-# Recovery key for /admin: signs in to set up (or reset) your username and password
+# Recovery key for /admin: creates your login the first time, or resets a forgotten password (never signs in by itself)
 ADMIN_KEY=choose-a-long-password
 IP_SALT=any-long-random-string
 # Optional: email me new postcards

@@ -9,8 +9,8 @@ import { HttpError, tryRecord } from './http';
  *   oldest wrong try is an hour old. Covers password and recovery key alike.
  * - Whole site: 50 wrong tries an hour from all networks together pauses
  *   PASSWORD sign-in for everyone, so guessing from many networks gets
- *   nowhere. The recovery key still works then, so an attacker can't lock
- *   the owner out.
+ *   nowhere. A password reset with the recovery key still works then (and
+ *   signs the owner in), so an attacker can't lock the owner out.
  * - A correct sign-in clears that network's wrong tries, so earlier typos
  *   don't count against the owner for the rest of the hour.
  */
@@ -100,7 +100,7 @@ function locked(scope: 'network' | 'site', retryAt: number, now: number): HttpEr
   const message =
     scope === 'network'
       ? `Too many wrong tries from this network — please try again in ${wait}.`
-      : `Too many wrong sign-ins on this site right now, so password sign-in is paused for ${wait}. You can still sign in with your recovery key.`;
+      : `Too many wrong sign-ins on this site right now, so password sign-in is paused for ${wait}. If this is you, choose "Forgot password?" and use your recovery key.`;
   return new HttpError(429, message, { retryAt, scope }, { 'retry-after': String(Math.max(1, Math.ceil((retryAt - now) / 1000))) });
 }
 

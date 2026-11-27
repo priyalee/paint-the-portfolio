@@ -48,8 +48,8 @@ export class PostcardAlerts {
   readonly security = signal(0);
   /** There's something new to look at: the bell shows until it's clicked (or the alerts are read). */
   readonly hasNew = computed(() => this.fresh() > 0 || this.security() > 0);
-  /** Which admin tab the last bell click asked for: security alerts come first. */
-  readonly requestedTab = signal<'postcards' | 'security'>('postcards');
+  /** The admin tab the last bell click asked for (security alerts come first); null once the office has opened it. */
+  readonly requestedTab = signal<'postcards' | 'security' | null>(null);
   /** Goes up each time the bell is clicked, so an open /admin page can reload its queue. */
   readonly reviewRequests = signal(0);
 

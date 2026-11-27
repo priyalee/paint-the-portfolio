@@ -15,19 +15,26 @@
 </svg>
 
 <a class="skip" href="#main">Skip to content</a>
-<app-navbar />
+<!-- The admin office (/admin) has its own look: none of the site's chrome around it. -->
+@if (!isAdmin()) {
+  <app-navbar />
+}
 <main id="main">
   <router-outlet />
-  <app-page-nav />
+  @if (!isAdmin()) {
+    <app-page-nav />
+  }
 </main>
 <!-- whole-site block: celebrates when every shape on every page is painted -->
 <span appPaintBlock="" blockTitle="Portfolio" [grand]="true" hidden></span>
-<app-footer />
-<app-paint-dock />
-<app-celebration-layer />
-<app-postcard-dialog />
-<!-- owner-only: shows on devices set up in /admin -->
-<app-postcard-bell />
-<!-- "You're offline" note; reconnects on its own -->
-<app-connection-banner />
+@if (!isAdmin()) {
+  <app-footer />
+  <app-paint-dock />
+  <app-celebration-layer />
+  <app-postcard-dialog />
+  <!-- owner-only: shows on devices set up in /admin -->
+  <app-postcard-bell />
+  <!-- "You're offline" note; reconnects on its own -->
+  <app-connection-banner />
+}
 <app-content-editor />

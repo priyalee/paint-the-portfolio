@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Meta } from '@angular/platform-browser';
 import { ApiStatus } from '@core/api';
@@ -7,10 +7,11 @@ import { Icon } from '@shared/ui/icon';
 import { AdminSession } from '../admin-session';
 import { AccountSettings } from '../components/account-settings';
 import { ContentPublish } from '../components/content-publish';
+import { SecurityAlerts } from '../components/security-alerts';
 import { PostcardQueue } from '../components/postcard-queue';
 import { WallMarks } from '../components/wall-marks';
 
-type Tab = 'postcards' | 'walls' | 'content' | 'account';
+type Tab = 'postcards' | 'walls' | 'content' | 'account' | 'security';
 
 /**
  * The owner's back office at /admin (not linked anywhere, not indexed):
@@ -18,7 +19,7 @@ type Tab = 'postcards' | 'walls' | 'content' | 'account';
  */
 @Component({
   selector: 'app-admin-page',
-  imports: [FormsModule, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings],
+  imports: [FormsModule, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings, SecurityAlerts],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="section">
@@ -78,13 +79,15 @@ type Tab = 'postcards' | 'walls' | 'content' | 'account';
                 />
               </label>
             }
-            <button type="submit" class="btn" [disabled]="busy() || !canSubmit()">
+            <button type="submit" class="btn" [disabled]="busy() || !canSubmit() || submitLocked()">
               {{ busy() ? 'Checking…' : 'Open the office' }}
             </button>
             <button type="button" class="link" (click)="switchMode()">
               {{ mode() === 'password' ? 'Forgot your password, or first time? Use the recovery key' : 'Back to username and password' }}
             </button>
-            @if (error()) {
+            @if (lockText(); as text) {
+              <p class="error" role="alert">{{ text }}</p>
+            } @else if (error()) {
               <p class="error" role="alert">{{ error() }}</p>
             }
           </form>
@@ -102,6 +105,12 @@ type Tab = 'postcards' | 'walls' | 'content' | 'account';
             <button type="button" [class.active]="tab() === 'account'" (click)="tab.set('account')">
               <app-icon name="user" /> Account
             </button>
+            <button type="button" [class.active]="tab() === 'security'" (click)="tab.set('security')">
+              <app-icon name="shield" /> Security
+              @if (unseenSecurity()) {
+                <span class="badge" [attr.aria-label]="unseenSecurity() + ' new'">{{ unseenSecurity() }}</span>
+              }
+            </button>
             <button
               type="button"
               class="bell"
@@ -113,6 +122,17 @@ type Tab = 'postcards' | 'walls' | 'content' | 'account';
             </button>
             <button type="button" class="out" (click)="session.logout()">Sign out</button>
           </nav>
+
+          @if (unseenSecurity() && tab() !== 'security') {
+            <div class="alert-banner" role="status">
+              <app-icon name="shield" />
+              <span>
+                <strong>{{ unseenSecurity() }} new security alert{{ unseenSecurity() === 1 ? '' : 's' }}</strong>
+                — someone got the sign-in wrong too many times.
+              </span>
+              <button type="button" class="btn btn-ghost" (click)="tab.set('security')">View</button>
+            </div>
+          }
 
           <div class="card panel">
             @switch (tab()) {
@@ -127,6 +147,9 @@ type Tab = 'postcards' | 'walls' | 'content' | 'account';
               }
               @case ('account') {
                 <app-account-settings />
+              }
+              @case ('security') {
+                <app-security-alerts (read)="unseenSecurity.set(0)" />
               }
             }
           </div>
@@ -192,6 +215,34 @@ type Tab = 'postcards' | 'walls' | 'content' | 'account';
       background: #c0392b;
       color: #fff;
     }
+    .badge {
+      margin-left: 6px;
+      padding: 0 7px;
+      border-radius: 99px;
+      background: #d9480f;
+      color: #fff;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .alert-banner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      margin-bottom: 18px;
+      padding: 12px 16px;
+      border: 2px solid var(--ink);
+      border-radius: 14px;
+      background: #fdebd0;
+      color: #161513;
+    }
+    .alert-banner span {
+      flex: 1 1 220px;
+    }
+    .alert-banner .btn {
+      color: #161513;
+      border-color: #161513;
+    }
     .tabs {
       display: flex;
       flex-wrap: wrap;
@@ -239,20 +290,49 @@ export class AdminPage {
   protected readonly keyInput = signal('');
   protected readonly busy = signal(false);
   protected readonly error = signal('');
+  /** Security alerts not yet opened (badge on the Security tab, banner above the panel). */
+  protected readonly unseenSecurity = signal(0);
+  /** A sign-in lockout from the server: when it ends, and whether it covers this network or the whole site. */
+  private readonly lock = signal<{ until: number; scope: 'network' | 'site' } | null>(null);
+  private readonly now = signal(Date.now());
+  private lockTimer?: ReturnType<typeof setInterval>;
+  /** Live countdown text while locked out. */
+  protected readonly lockText = computed(() => {
+    const lock = this.lock();
+    if (!lock) return '';
+    const wait = waitText(lock.until - this.now());
+    return lock.scope === 'network'
+      ? `Too many wrong tries from this network — please try again in ${wait}.`
+      : `Too many wrong sign-ins on this site right now, so password sign-in is paused for ${wait}. You can still sign in with your recovery key.`;
+  });
+  /** A network lock blocks both ways in; a site-wide lock only blocks the password (the recovery key still works). */
+  protected readonly submitLocked = computed(() => {
+    const lock = this.lock();
+    return !!lock && (lock.scope === 'network' || this.mode() === 'password');
+  });
 
   constructor() {
     const meta = inject(Meta);
     meta.updateTag({ name: 'robots', content: 'noindex, nofollow' });
-    inject(DestroyRef).onDestroy(() => meta.removeTag('name="robots"'));
+    inject(DestroyRef).onDestroy(() => {
+      meta.removeTag('name="robots"');
+      clearInterval(this.lockTimer);
+    });
     if (this.apiUp) {
       void this.session.resume().then(() => {
         if (this.session.signedIn() && !this.session.username()) this.tab.set('account');
       });
     }
-    // Clicking the postcard bell (even from inside the office) opens the Postcards tab.
+    // Clicking the bell (even from inside the office) opens the Security tab when there are
+    // security alerts, otherwise the Postcards tab.
     const opened = this.alerts.reviewRequests();
+    // Arriving from the bell with security alerts waiting: start on the Security tab.
+    if (this.alerts.requestedTab() === 'security') this.openRequestedTab();
     effect(() => {
-      if (this.alerts.reviewRequests() !== opened) this.tab.set('postcards');
+      if (this.session.signedIn()) void this.loadSecurityCount();
+    });
+    effect(() => {
+      if (this.alerts.reviewRequests() !== opened) untracked(() => this.openRequestedTab());
     });
   }
 
@@ -260,6 +340,32 @@ export class AdminPage {
   protected async toggleBell(): Promise<void> {
     if (this.alerts.enabled()) this.alerts.switchOff();
     else await this.alerts.switchOn(this.session);
+  }
+
+  /** Opens the tab the bell asked for, once (a later visit starts on Postcards as usual). */
+  private openRequestedTab(): void {
+    this.tab.set(this.alerts.requestedTab());
+    this.alerts.requestedTab.set('postcards');
+  }
+
+  private async loadSecurityCount(): Promise<void> {
+    const res = await this.session.call<{ unseen: number }>('/admin/security');
+    if (res.ok && this.tab() !== 'security') this.unseenSecurity.set(res.data.unseen);
+  }
+
+  /** Shows the lockout with a countdown, greying out the button until it ends. */
+  private startLock(until: number, scope: 'network' | 'site'): void {
+    clearInterval(this.lockTimer);
+    this.now.set(Date.now());
+    this.lock.set({ until, scope });
+    this.lockTimer = setInterval(() => {
+      this.now.set(Date.now());
+      if (Date.now() >= until) {
+        clearInterval(this.lockTimer);
+        this.lock.set(null);
+        this.error.set('');
+      }
+    }, 1000);
   }
 
   protected canSubmit(): boolean {
@@ -282,6 +388,10 @@ export class AdminPage {
     this.busy.set(false);
     if (!res.ok) {
       this.error.set(res.reason);
+      const retryAt = res.details?.['retryAt'];
+      if (res.status === 429 && typeof retryAt === 'number') {
+        this.startLock(retryAt, res.details?.['scope'] === 'site' ? 'site' : 'network');
+      }
       // No username and password yet: the recovery key is the way in.
       if (res.status === 409) this.mode.set('key');
       return;
@@ -291,4 +401,12 @@ export class AdminPage {
     // First time in: go straight to setting up the username and password.
     if (!res.data.username) this.tab.set('account');
   }
+}
+
+/** "12 minutes", "1 minute" or "45 seconds" until a lockout ends. */
+function waitText(ms: number): string {
+  const seconds = Math.max(1, Math.ceil(ms / 1000));
+  if (seconds < 60) return seconds === 1 ? '1 second' : `${seconds} seconds`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`;
 }

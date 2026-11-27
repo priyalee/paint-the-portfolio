@@ -20,10 +20,11 @@ export async function alertKey(env: Env): Promise<string | null> {
 
 /**
  * GET /api/alerts?since=<ms>  (Authorization: Bearer <alert key>)
- * → { waiting, fresh, newest, latest: [{ id, from, message, createdAt }] } for postcards
+ * → { waiting, fresh, newest, latest: [{ id, from, message, createdAt }], security } for postcards
  *   still waiting for review. `fresh` counts the waiting ones sent after `since`
  *   (the newest one the owner has already clicked through to), `newest` is the
- *   send time of the most recent waiting postcard.
+ *   send time of the most recent waiting postcard. `security` counts sign-in
+ *   lockout alerts the owner hasn't opened yet (admin page → Security).
  */
 export async function alerts(req: Request, env: Env): Promise<Response> {
   if (req.method !== 'GET') throw new HttpError(405, 'Not allowed.');
@@ -35,14 +36,16 @@ export async function alerts(req: Request, env: Env): Promise<Response> {
   }
 
   const since = Math.max(0, Number(new URL(req.url).searchParams.get('since')) || 0);
-  const [count, recent] = await env.DB.batch([
+  const [count, recent, unseen] = await env.DB.batch([
     env.DB.prepare(
       "SELECT COUNT(*) AS n, SUM(created_at > ?) AS fresh, MAX(created_at) AS newest FROM postcards WHERE status = 'pending'",
     ).bind(since),
     env.DB.prepare(
       "SELECT id, sender, message, created_at FROM postcards WHERE status = 'pending' ORDER BY created_at DESC LIMIT ?",
     ).bind(PREVIEW),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM admin_events WHERE seen_at IS NULL'),
   ]);
+  const security = (unseen.results[0] as { n: number } | undefined)?.n ?? 0;
   const totals = count.results[0] as { n: number; fresh: number | null; newest: number | null } | undefined;
   const waiting = totals?.n ?? 0;
   const fresh = totals?.fresh ?? 0;
@@ -53,5 +56,5 @@ export async function alerts(req: Request, env: Env): Promise<Response> {
     message: r.message,
     createdAt: r.created_at,
   }));
-  return json({ waiting, fresh, newest, latest }, 200, { 'cache-control': 'private, no-store' });
+  return json({ waiting, fresh, newest, latest, security }, 200, { 'cache-control': 'private, no-store' });
 }

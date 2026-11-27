@@ -5,6 +5,9 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Extra fields for the JSON body next to `error` (e.g. when a lockout ends). */
+    readonly details: Record<string, unknown> = {},
+    readonly headers: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -17,8 +20,8 @@ export function json(data: unknown, status = 200, headers: HeadersInit = {}): Re
   });
 }
 
-export function fail(status: number, message: string): Response {
-  return json({ error: message }, status);
+export function fail(status: number, message: string, details: Record<string, unknown> = {}, headers: HeadersInit = {}): Response {
+  return json({ ...details, error: message }, status, headers);
 }
 
 /** Parses a JSON body, refusing anything bigger than `maxBytes`. */

@@ -37,7 +37,7 @@ export async function handle(req: Request, env: Env, ctx?: Ctx): Promise<Respons
         return fail(404, 'Not found.');
     }
   } catch (err) {
-    if (err instanceof HttpError) return fail(err.status, err.message);
+    if (err instanceof HttpError) return fail(err.status, err.message, err.details, err.headers);
     console.error(err);
     return fail(500, 'Something went wrong — please try again.');
   }

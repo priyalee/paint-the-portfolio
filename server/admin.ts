@@ -15,13 +15,11 @@ import {
   saveAccount,
   startSession,
 } from './auth';
-import { HttpError, json, readJson, recentCount, safeEqual, tryRecord, visitorHash } from './http';
+import { HttpError, json, readJson, safeEqual, visitorHash } from './http';
+import { checkLocks, clearFailures, recordFailure } from './lockout';
 import { MAX_PENDING, POSTCARD_COLUMNS, PostcardRow, image, toPublic } from './postcards';
 
 const MAX_CONTENT_BYTES = 200_000;
-/** Wrong sign-ins allowed per network per hour; after that it is locked out for up to an hour. */
-const FAILED_LOGINS_PER_HOUR = 10;
-const HOUR = 3600_000;
 
 /**
  * Owner-only routes. Sign in first (see auth.ts), then send the session
@@ -31,6 +29,8 @@ const HOUR = 3600_000;
  * POST   /api/admin/logout
  * GET    /api/admin/account           → { username (null until set up), via: 'password' | 'key' }
  * PUT    /api/admin/account           { username, password, currentPassword? }
+ * GET    /api/admin/security          → { events, unseen }: sign-in lockouts (see lockout.ts)
+ * POST   /api/admin/security/seen     (marks every alert as read)
  * GET    /api/admin/alert-key         (the read-only key for the postcard bell, see alerts.ts)
  * GET    /api/admin/postcards?status=pending|approved|hidden
  * GET    /api/admin/postcards/:id/image   (front)
@@ -57,6 +57,19 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
     return json({ username: account?.username ?? null, via: session.via });
   }
   if (area === 'account' && method === 'PUT') return updateAccount(req, env, session);
+  if (area === 'security' && !id && method === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT id, kind, network, via, created_at, seen_at FROM admin_events ORDER BY id DESC LIMIT 100',
+    ).all<{ id: number; kind: string; network: string; via: string; created_at: number; seen_at: number | null }>();
+    return json({
+      events: results.map((r) => ({ id: r.id, kind: r.kind, network: r.network, via: r.via, createdAt: r.created_at, seen: r.seen_at !== null })),
+      unseen: results.filter((r) => r.seen_at === null).length,
+    });
+  }
+  if (area === 'security' && id === 'seen' && method === 'POST') {
+    await env.DB.prepare('UPDATE admin_events SET seen_at = ? WHERE seen_at IS NULL').bind(Date.now()).run();
+    return json({ ok: true });
+  }
   if (area === 'alert-key' && method === 'GET') {
     const key = await alertKey(env);
     if (!key) throw new HttpError(503, 'Admin is not set up yet: add the ADMIN_KEY secret.');
@@ -120,19 +133,23 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
   throw new HttpError(404, 'Not found.');
 }
 
-/** POST /api/admin/login: username + password, or the recovery key. Wrong tries count towards the lockout. */
+/**
+ * POST /api/admin/login: username + password, or the recovery key. Wrong tries
+ * count towards the lockouts (see lockout.ts); a correct one clears this
+ * network's count.
+ */
 async function login(req: Request, env: Env): Promise<Response> {
   const who = await visitorHash(req, env);
-  await refuseIfLockedOut(env, who);
   const body = await readJson(req);
   const account = await getAccount(env);
 
   if (typeof body['key'] === 'string') {
     if (!env.ADMIN_KEY) throw new HttpError(503, 'There is no recovery key: add the ADMIN_KEY secret.');
+    const before = await checkLocks(env, who, false);
     if (!safeEqual(body['key'], env.ADMIN_KEY)) {
-      await recordFailure(env, who);
-      throw new HttpError(401, 'Wrong recovery key.');
+      throw new HttpError(401, await recordFailure(env, who, before, 'Wrong recovery key', 'key'));
     }
+    await clearFailures(env, who);
     return json({ token: await startSession(env, 'key'), username: account?.username ?? null, via: 'key' });
   }
 
@@ -143,12 +160,13 @@ async function login(req: Request, env: Env): Promise<Response> {
       'No username and password yet. Sign in once with your recovery key (your old admin key), then set them up on the Account tab.',
     );
   }
+  const before = await checkLocks(env, who, true);
   const username = normaliseUsername(body['username']);
   const password = typeof body['password'] === 'string' ? body['password'] : '';
   if (!(await checkPassword(account, username, password))) {
-    await recordFailure(env, who);
-    throw new HttpError(401, 'Wrong username or password.');
+    throw new HttpError(401, await recordFailure(env, who, before, 'Wrong username or password', 'password'));
   }
+  await clearFailures(env, who);
   return json({ token: await startSession(env, 'password'), username: account.username, via: 'password' });
 }
 
@@ -172,25 +190,15 @@ async function updateAccount(req: Request, env: Env, session: Session): Promise<
   const account = await getAccount(env);
   if (account && session.via === 'password') {
     const who = await visitorHash(req, env);
-    await refuseIfLockedOut(env, who);
+    const before = await checkLocks(env, who, true);
     const current = typeof body['currentPassword'] === 'string' ? body['currentPassword'] : '';
     if (!(await checkPassword(account, account.username, current))) {
-      await recordFailure(env, who);
-      throw new HttpError(403, 'Your current password is wrong.');
+      throw new HttpError(403, await recordFailure(env, who, before, 'Your current password is wrong', 'current-password'));
     }
+    await clearFailures(env, who);
   }
 
   await saveAccount(env, username, password);
   await endOtherSessions(env, session);
   return json({ ok: true, username });
-}
-
-async function refuseIfLockedOut(env: Env, who: string): Promise<void> {
-  if ((await recentCount(env, who, 'admin-fail', HOUR)) >= FAILED_LOGINS_PER_HOUR) {
-    throw new HttpError(429, 'Too many wrong tries from this network — please try again in an hour.');
-  }
-}
-
-async function recordFailure(env: Env, who: string): Promise<void> {
-  await tryRecord(env, who, 'admin-fail', FAILED_LOGINS_PER_HOUR, HOUR);
 }

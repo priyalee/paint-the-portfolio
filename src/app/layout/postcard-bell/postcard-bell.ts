@@ -5,8 +5,10 @@ import { Icon } from '@shared/ui/icon';
 
 /**
  * The owner's notification corner: a bell under the top bar that appears
- * when new postcards arrive and stays (even across reloads) until clicked.
- * Clicking it opens the office (/admin) on the postcards waiting for approval.
+ * when new postcards arrive, or a shield when there are security alerts
+ * (sign-in lockouts), and stays (even across reloads) until clicked.
+ * Clicking it opens the office (/admin): on the Security tab when there are
+ * alerts, otherwise on the postcards waiting for approval.
  * Only rendered on devices set up in /admin — visitors never see it.
  */
 @Component({
@@ -16,8 +18,8 @@ import { Icon } from '@shared/ui/icon';
   template: `
     @if (alerts.enabled() && alerts.hasNew()) {
       <a class="bell" routerLink="/admin" [attr.aria-label]="label()" [title]="label()" (click)="alerts.markSeen()">
-        <app-icon name="bell" />
-        <span class="count" aria-hidden="true">{{ alerts.fresh() > 99 ? '99+' : alerts.fresh() }}</span>
+        <app-icon [name]="alerts.security() > 0 ? 'shield' : 'bell'" />
+        <span class="count" aria-hidden="true">{{ total() > 99 ? '99+' : total() }}</span>
       </a>
     }
   `,
@@ -107,8 +109,15 @@ import { Icon } from '@shared/ui/icon';
 export class PostcardBell {
   protected readonly alerts = inject(PostcardAlerts);
 
+  protected readonly total = computed(() => this.alerts.fresh() + this.alerts.security());
+
   protected readonly label = computed(() => {
-    const n = this.alerts.fresh();
-    return `${n} new postcard${n === 1 ? '' : 's'} — open the office to approve`;
+    const cards = this.alerts.fresh();
+    const security = this.alerts.security();
+    const parts = [
+      ...(security ? [`${security} security alert${security === 1 ? '' : 's'}`] : []),
+      ...(cards ? [`${cards} new postcard${cards === 1 ? '' : 's'}`] : []),
+    ];
+    return `${parts.join(' and ')} — open the office to ${security ? 'check' : 'approve'}`;
   });
 }

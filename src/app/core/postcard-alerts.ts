@@ -44,8 +44,12 @@ export class PostcardAlerts {
   private readonly newest = signal(0);
   /** Newest postcard the owner has already clicked through to (by time sent). */
   private readonly seenAt = signal(Number(read(SEEN)) || 0);
-  /** There's something new to look at: the bell shows until it's clicked. */
-  readonly hasNew = computed(() => this.fresh() > 0);
+  /** Security alerts (sign-in lockouts) the owner hasn't opened on the admin page's Security tab. */
+  readonly security = signal(0);
+  /** There's something new to look at: the bell shows until it's clicked (or the alerts are read). */
+  readonly hasNew = computed(() => this.fresh() > 0 || this.security() > 0);
+  /** Which admin tab the last bell click asked for: security alerts come first. */
+  readonly requestedTab = signal<'postcards' | 'security'>('postcards');
   /** Goes up each time the bell is clicked, so an open /admin page can reload its queue. */
   readonly reviewRequests = signal(0);
 
@@ -86,8 +90,14 @@ export class PostcardAlerts {
     this.stop();
   }
 
+  /** The owner opened the Security tab: those alerts are read on every device. */
+  securityRead(): void {
+    this.security.set(0);
+  }
+
   /** The owner clicked the bell: everything that has arrived so far counts as seen. */
   markSeen(): void {
+    this.requestedTab.set(this.security() > 0 ? 'security' : 'postcards');
     const newest = Math.max(this.seenAt(), this.newest());
     this.seenAt.set(newest);
     write(SEEN, String(newest));
@@ -98,7 +108,7 @@ export class PostcardAlerts {
   async refresh(): Promise<void> {
     const key = this.key();
     if (!key || !this.apiUp()) return;
-    const res = await api<{ waiting: number; fresh: number; newest: number; latest: WaitingPostcard[] }>(
+    const res = await api<{ waiting: number; fresh: number; newest: number; latest: WaitingPostcard[]; security?: number }>(
       `/alerts?since=${this.seenAt()}`,
       { key },
     );
@@ -107,6 +117,7 @@ export class PostcardAlerts {
       this.fresh.set(res.data.fresh);
       this.newest.set(res.data.newest);
       this.latest.set(res.data.latest);
+      this.security.set(res.data.security ?? 0);
     } else if (res.status === 401) {
       // The admin key changed: this device's alert key no longer works.
       write(KEY, '');

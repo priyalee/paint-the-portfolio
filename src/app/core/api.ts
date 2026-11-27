@@ -60,7 +60,10 @@ export function onNetworkError(listener: (() => void) | null): void {
   networkErrorListener = listener;
 }
 
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; reason: string };
+export type ApiResult<T> =
+  | { ok: true; data: T }
+  /** `details`: any other fields of the error reply (e.g. `retryAt` when a lockout ends). */
+  | { ok: false; status: number; reason: string; details?: Record<string, unknown> };
 
 /** fetch() for /api with JSON in and out, and friendly error messages. */
 export async function api<T>(
@@ -78,7 +81,12 @@ export async function api<T>(
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {
-      return { ok: false, status: res.status, reason: data?.error ?? 'Could not reach the site — please try again.' };
+      return {
+        ok: false,
+        status: res.status,
+        reason: data?.error ?? 'Could not reach the site — please try again.',
+        details: data && typeof data === 'object' ? data : undefined,
+      };
     }
     return { ok: true, data: data as T };
   } catch {

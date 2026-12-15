@@ -200,7 +200,7 @@ The backend runs on **Cloudflare**: the site is served by **Cloudflare Pages**, 
 - **One mark per visitor:** each browser can paint one mural shape and throw one splash. The server also caps each wall at 3 marks per network, so clearing the browser doesn't allow more, while people sharing one Wi-Fi can still each leave theirs. If you remove a mark in `/admin`, that visitor can paint again.
 - Every limit is checked in the same database statement that saves the mark, so a burst of requests sent at the same moment can't slip past it.
 - **Size caps,** so spam can't fill the database: at most **200 postcards** wait for review at once (new ones are refused until you approve, hide or delete some), and the splash wall keeps at most **1,500 splashes**.
-- **Admin sign-in:** `/admin` always opens on the sign-in screen; you sign in with your own username and password. The password is stored only as a salted PBKDF2 hash. Signing in gives the browser a session token kept only in memory, so reloading, closing the tab or leaving the admin page signs you out (and an unused sign-in ends after 2 hours). Changing the password signs out every other device.
+- **Admin sign-in:** `/admin` always opens on the sign-in screen; you sign in with your own username and password. The password is stored only as a salted PBKDF2 hash. Signing in gives the browser a session token kept in that tab's `sessionStorage`: reloading the page keeps you signed in, while closing the tab forgets it and leaving the admin page or choosing Sign out ends it on the server too (an unused sign-in ends after 2 hours). A new tab starts at the sign-in screen. Changing the password signs out every other device.
 - **Admin lockout:**
   - After 10 wrong sign-in tries from one network, `/admin` refuses that network until its oldest wrong try is an hour old. The sign-in form shows the exact wait as a countdown and greys out the button.
   - From 5 tries left, each wrong try says how many remain. A correct sign-in clears that network's count, so earlier typos stop counting.
@@ -256,11 +256,11 @@ Signing in to `/admin` sets that device up for a small **bell** in the top-right
 - **Walls:** every mural shape and splash (filter by wall), with Remove.
 - **Content:** publish what you edited in the site editor.
 - **Security:** sign-in lockout alerts.
-- **Account:** your login details (username, when the password last changed, other signed-in devices with *Sign them out*), one **Change username or password** form (needs your current password; leave the new password empty to keep it), how to recover a forgotten password, and the bell switch for this device.
+- **Account:** your login details (username, when the password last changed, other signed-in devices with *Sign them out*), one **Change username or password** form (needs your current password; leave the new password empty to keep it; the eye button in each password box shows what you typed), how to recover a forgotten password, and the bell switch for this device.
 
 ### Signing in to /admin
 
-- **Everyday:** opening `/admin` shows the sign-in screen; sign in with your username and password. Leaving the page, reloading or closing the tab signs you out.
+- **Everyday:** opening `/admin` shows the sign-in screen; sign in with your username and password (the eye button in each password box shows what you typed). Reloading keeps you signed in; leaving the page, choosing Sign out or closing the tab signs you out.
 - **First time:** with no login yet, the sign-in screen shows **Create your login**: enter the **recovery key** (the `ADMIN_KEY` secret) and choose a username and password.
 - **Forgot the password:** on the sign-in screen, choose **Forgot password?**, enter the recovery key and a new password. Every device is signed out, then you're signed in with the new password.
 - **Changing them:** on the **Account** tab, with your current password. A new password signs out every other device.

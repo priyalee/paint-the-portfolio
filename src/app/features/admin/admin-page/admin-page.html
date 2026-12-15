@@ -10,6 +10,19 @@
     </div>
   </section>
 } @else if (!session.signedIn()) {
+  <!-- The show/hide button inside each secret field. -->
+  <ng-template #eye let-field let-what="what">
+    <button
+      type="button"
+      class="eye"
+      (click)="toggleShown(field)"
+      [attr.aria-pressed]="isShown(field)"
+      [attr.aria-label]="(isShown(field) ? 'Hide ' : 'Show ') + what"
+      [title]="(isShown(field) ? 'Hide ' : 'Show ') + what"
+    >
+      <app-icon [name]="isShown(field) ? 'eye-off' : 'eye'" />
+    </button>
+  </ng-template>
   <section class="center">
     <form class="login-card" (ngSubmit)="submit()">
       <span class="logo" aria-hidden="true"></span>
@@ -28,20 +41,24 @@
             required
           />
         </label>
-        <label class="field">
+        <div class="field">
           <span class="field-h">
-            Password
+            <label for="admin-password">Password</label>
             <button type="button" class="link" (click)="switchMode()">Forgot password?</button>
           </span>
-          <input
-            type="password"
-            name="password"
-            autocomplete="current-password"
-            [ngModel]="passwordInput()"
-            (ngModelChange)="passwordInput.set($event)"
-            required
-          />
-        </label>
+          <span class="secret">
+            <input
+              id="admin-password"
+              [type]="shown().password ? 'text' : 'password'"
+              name="password"
+              autocomplete="current-password"
+              [ngModel]="passwordInput()"
+              (ngModelChange)="passwordInput.set($event)"
+              required
+            />
+            <ng-container *ngTemplateOutlet="eye; context: { $implicit: 'password', what: 'password' }" />
+          </span>
+        </div>
       } @else {
         <h1>{{ setUp() === false ? 'Create your login' : 'Reset your password' }}</h1>
         <p class="muted sub">
@@ -51,18 +68,23 @@
             Use your recovery key to choose a new password. You can keep your username or pick a new one.
           }
         </p>
-        <label class="field">
-          <span>Recovery key</span>
-          <input
-            type="password"
-            name="key"
-            autocomplete="off"
-            [ngModel]="keyInput()"
-            (ngModelChange)="keyInput.set($event)"
-            required
-          />
+        <div class="field">
+          <label for="admin-key">Recovery key</label>
+          <span class="secret">
+            <input
+              id="admin-key"
+              [type]="shown().key ? 'text' : 'password'"
+              name="key"
+              autocomplete="off"
+              spellcheck="false"
+              [ngModel]="keyInput()"
+              (ngModelChange)="keyInput.set($event)"
+              required
+            />
+            <ng-container *ngTemplateOutlet="eye; context: { $implicit: 'key', what: 'recovery key' }" />
+          </span>
           <small class="muted">The ADMIN_KEY secret in your Cloudflare Pages settings.</small>
-        </label>
+        </div>
         <label class="field">
           <span>Username</span>
           <input
@@ -76,29 +98,37 @@
           />
           <small class="muted">3–32 letters, numbers, dots, dashes or underscores.</small>
         </label>
-        <label class="field">
-          <span>New password</span>
-          <input
-            type="password"
-            name="password"
-            autocomplete="new-password"
-            [ngModel]="passwordInput()"
-            (ngModelChange)="passwordInput.set($event)"
-            required
-          />
+        <div class="field">
+          <label for="admin-new-password">New password</label>
+          <span class="secret">
+            <input
+              id="admin-new-password"
+              [type]="shown().password ? 'text' : 'password'"
+              name="password"
+              autocomplete="new-password"
+              [ngModel]="passwordInput()"
+              (ngModelChange)="passwordInput.set($event)"
+              required
+            />
+            <ng-container *ngTemplateOutlet="eye; context: { $implicit: 'password', what: 'password' }" />
+          </span>
           <small class="muted">At least {{ passwordMin }} characters. A short sentence works well.</small>
-        </label>
-        <label class="field">
-          <span>Type it again</span>
-          <input
-            type="password"
-            name="confirm"
-            autocomplete="new-password"
-            [ngModel]="confirmInput()"
-            (ngModelChange)="confirmInput.set($event)"
-            required
-          />
-        </label>
+        </div>
+        <div class="field">
+          <label for="admin-confirm">Type it again</label>
+          <span class="secret">
+            <input
+              id="admin-confirm"
+              [type]="shown().confirm ? 'text' : 'password'"
+              name="confirm"
+              autocomplete="new-password"
+              [ngModel]="confirmInput()"
+              (ngModelChange)="confirmInput.set($event)"
+              required
+            />
+            <ng-container *ngTemplateOutlet="eye; context: { $implicit: 'confirm', what: 'password' }" />
+          </span>
+        </div>
       }
 
       <button type="submit" class="ab primary block" [disabled]="busy() || !canSubmit() || submitLocked()">

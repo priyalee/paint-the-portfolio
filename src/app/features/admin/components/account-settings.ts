@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { PostcardAlerts } from '@core/postcard-alerts';
@@ -14,6 +15,7 @@ interface AccountInfo {
 }
 
 type Message = { ok: boolean; text: string } | null;
+type SecretField = 'password' | 'confirm' | 'current';
 
 /**
  * The Account tab, laid out like a normal account page: the sign-in's details
@@ -21,12 +23,28 @@ type Message = { ok: boolean; text: string } | null;
  * password (needs the current password), how recovery works, and the bell on
  * this device. A forgotten password is reset from the sign-in screen, not here.
  * Every row uses the same two columns (label | value), so it all lines up.
+ * Each password box has an eye button to show or hide what was typed.
  */
 @Component({
   selector: 'app-account-settings',
-  imports: [FormsModule, Icon],
+  imports: [FormsModule, NgTemplateOutlet, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    <!-- The show/hide button inside each password box. -->
+    <ng-template #eye let-field let-what="what" let-off="off">
+      <button
+        type="button"
+        class="eye"
+        [disabled]="!!off"
+        (click)="toggleShown(field)"
+        [attr.aria-pressed]="isShown(field)"
+        [attr.aria-label]="(isShown(field) ? 'Hide ' : 'Show ') + what"
+        [title]="(isShown(field) ? 'Hide ' : 'Show ') + what"
+      >
+        <app-icon [name]="isShown(field) ? 'eye-off' : 'eye'" />
+      </button>
+    </ng-template>
+
     <section class="block">
       <h3>Sign-in</h3>
       <div class="row">
@@ -77,40 +95,49 @@ type Message = { ok: boolean; text: string } | null;
         <label class="row">
           <span class="label">New password</span>
           <span class="value">
-            <input
-              type="password"
-              name="password"
-              autocomplete="new-password"
-              [ngModel]="password()"
-              (ngModelChange)="password.set($event)"
-            />
+            <span class="secret">
+              <input
+                [type]="isShown('password') ? 'text' : 'password'"
+                name="password"
+                autocomplete="new-password"
+                [ngModel]="password()"
+                (ngModelChange)="password.set($event)"
+              />
+              <ng-container *ngTemplateOutlet="eye; context: { $implicit: 'password', what: 'new password' }" />
+            </span>
             <small class="muted">Leave empty to keep your password. At least {{ min }} characters.</small>
           </span>
         </label>
         <label class="row">
           <span class="label">Type it again</span>
           <span class="value">
-            <input
-              type="password"
-              name="confirm"
-              autocomplete="new-password"
-              [ngModel]="confirm()"
-              (ngModelChange)="confirm.set($event)"
-              [disabled]="!password()"
-            />
+            <span class="secret">
+              <input
+                [type]="isShown('confirm') ? 'text' : 'password'"
+                name="confirm"
+                autocomplete="new-password"
+                [ngModel]="confirm()"
+                (ngModelChange)="confirm.set($event)"
+                [disabled]="!password()"
+              />
+              <ng-container *ngTemplateOutlet="eye; context: { $implicit: 'confirm', what: 'password', off: !password() }" />
+            </span>
           </span>
         </label>
         <label class="row">
           <span class="label">Current password</span>
           <span class="value">
-            <input
-              type="password"
-              name="current"
-              autocomplete="current-password"
-              [ngModel]="current()"
-              (ngModelChange)="current.set($event)"
-              required
-            />
+            <span class="secret">
+              <input
+                [type]="isShown('current') ? 'text' : 'password'"
+                name="current"
+                autocomplete="current-password"
+                [ngModel]="current()"
+                (ngModelChange)="current.set($event)"
+                required
+              />
+              <ng-container *ngTemplateOutlet="eye; context: { $implicit: 'current', what: 'current password' }" />
+            </span>
             <small class="muted">Needed to save any change.</small>
           </span>
         </label>
@@ -224,6 +251,45 @@ type Message = { ok: boolean; text: string } | null;
     input:disabled {
       background: var(--field-off);
     }
+    /* A password box with its show/hide button sitting inside the right edge. */
+    .secret {
+      position: relative;
+      display: grid;
+    }
+    .secret input {
+      padding-right: 48px;
+    }
+    /* Edge's own reveal button would double ours. */
+    .secret input::-ms-reveal {
+      display: none;
+    }
+    .eye {
+      position: absolute;
+      top: 50%;
+      right: 6px;
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border: 0;
+      border-radius: 10px;
+      background: none;
+      color: var(--muted);
+      cursor: pointer;
+      transform: translateY(-50%);
+    }
+    .eye:hover {
+      color: var(--text);
+    }
+    .eye:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: -2px;
+    }
+    .eye:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
     small {
       font-size: 0.8rem;
       font-weight: 400;
@@ -300,6 +366,8 @@ export class AccountSettings {
   protected readonly password = signal('');
   protected readonly confirm = signal('');
   protected readonly current = signal('');
+  /** Which password boxes show their text. */
+  protected readonly shown = signal<Partial<Record<SecretField, boolean>>>({});
   protected readonly message = signal<Message>(null);
   protected readonly devicesMessage = signal<Message>(null);
 
@@ -322,6 +390,14 @@ export class AccountSettings {
       hour: 'numeric',
       minute: '2-digit',
     }).format(at);
+  }
+
+  protected isShown(field: SecretField): boolean {
+    return !!this.shown()[field];
+  }
+
+  protected toggleShown(field: SecretField): void {
+    this.shown.update((s) => ({ ...s, [field]: !s[field] }));
   }
 
   /** Switches the corner bell on or off for this device. */
@@ -366,6 +442,7 @@ export class AccountSettings {
     this.password.set('');
     this.confirm.set('');
     this.current.set('');
+    this.shown.set({});
     this.message.set({
       ok: true,
       text: password ? 'Saved. Any other devices were signed out.' : `Saved. Sign in as ${res.data.username} from now on.`,

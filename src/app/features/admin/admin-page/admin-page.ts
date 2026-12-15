@@ -1,4 +1,4 @@
-import { DOCUMENT } from '@angular/common';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Meta } from '@angular/platform-browser';
@@ -15,6 +15,7 @@ import { SecurityAlerts } from '../components/security-alerts';
 import { WallMarks } from '../components/wall-marks';
 
 type Tab = 'overview' | 'postcards' | 'walls' | 'content' | 'security' | 'account';
+type SecretField = 'password' | 'key' | 'confirm';
 
 interface Summary {
   postcards: { pending: number; approved: number; hidden: number; newestPending: number | null };
@@ -36,7 +37,7 @@ const FONT_URL = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wgh
  */
 @Component({
   selector: 'app-admin-page',
-  imports: [FormsModule, RouterLink, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings, SecurityAlerts],
+  imports: [FormsModule, NgTemplateOutlet, RouterLink, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings, SecurityAlerts],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './admin-page.html',
   styleUrl: './admin-page.scss',
@@ -102,6 +103,8 @@ export class AdminPage {
   protected readonly passwordInput = signal('');
   protected readonly keyInput = signal('');
   protected readonly confirmInput = signal('');
+  /** Which secret fields show their text (the eye button on each). */
+  protected readonly shown = signal<Partial<Record<SecretField, boolean>>>({});
   protected readonly passwordMin = PASSWORD_MIN;
   protected readonly busy = signal(false);
   protected readonly error = signal('');
@@ -144,14 +147,11 @@ export class AdminPage {
       if (doc.visibilityState === 'visible' && this.session.signedIn()) void this.refresh();
     };
     doc.addEventListener('visibilitychange', onWake);
-    // Closing or reloading the tab ends the sign-in on the server too.
-    const onLeave = () => this.session.logoutOnUnload();
-    doc.defaultView?.addEventListener('pagehide', onLeave);
+    // A reload keeps the sign-in (see AdminSession); closing the tab forgets it.
     inject(DestroyRef).onDestroy(() => {
       meta.removeTag('name="robots"');
       clearInterval(clock);
       doc.removeEventListener('visibilitychange', onWake);
-      doc.defaultView?.removeEventListener('pagehide', onLeave);
       // Leaving the admin page (e.g. "View site") signs out: coming back starts at the sign-in screen.
       this.session.logout();
     });
@@ -223,11 +223,20 @@ export class AdminPage {
     return !!this.keyInput().trim() && !!this.usernameInput().trim() && !!this.passwordInput() && !!this.confirmInput();
   }
 
+  protected isShown(field: SecretField): boolean {
+    return !!this.shown()[field];
+  }
+
+  protected toggleShown(field: SecretField): void {
+    this.shown.update((s) => ({ ...s, [field]: !s[field] }));
+  }
+
   protected switchMode(): void {
     this.mode.set(this.mode() === 'signin' ? 'recover' : 'signin');
     this.passwordInput.set('');
     this.confirmInput.set('');
     this.keyInput.set('');
+    this.shown.set({});
     this.error.set('');
   }
 
@@ -269,6 +278,7 @@ export class AdminPage {
     this.passwordInput.set('');
     this.confirmInput.set('');
     this.keyInput.set('');
+    this.shown.set({});
     this.setUp.set(true);
     this.mode.set('signin');
     this.tab.set('overview');

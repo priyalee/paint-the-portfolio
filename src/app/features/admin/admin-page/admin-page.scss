@@ -196,9 +196,47 @@ code {
   display: grid;
   gap: 6px;
 
-  > span {
+  > span:not(.secret),
+  > label {
     font-size: 0.85rem;
     font-weight: 700;
+  }
+  /* A secret input with its show/hide button sitting inside the right edge. */
+  .secret {
+    position: relative;
+    display: grid;
+
+    input {
+      padding-right: 48px;
+    }
+    /* Edge's own reveal button would double ours. */
+    input::-ms-reveal {
+      display: none;
+    }
+  }
+  .eye {
+    position: absolute;
+    top: 50%;
+    right: 6px;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    transform: translateY(-50%);
+
+    &:hover {
+      color: var(--text);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--focus);
+      outline-offset: -2px;
+    }
   }
   .field-h {
     display: flex;

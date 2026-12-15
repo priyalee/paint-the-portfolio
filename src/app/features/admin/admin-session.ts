@@ -4,6 +4,8 @@ import { PostcardAlerts } from '@core/postcard-alerts';
 
 /** Where older versions kept the sign-in (and before that the admin key); cleared on sight. */
 const OLD_ENTRIES = ['ink-pigment:admin-session', 'ink-pigment:admin-key'];
+/** This tab's sign-in, so a reload keeps it. sessionStorage is per tab and is emptied when the tab closes. */
+const ENTRY = 'ink-pigment:admin-signin';
 
 export interface Recovery {
   key: string;
@@ -13,9 +15,10 @@ export interface Recovery {
 type SignIn = { token: string; username: string };
 
 /**
- * The owner's sign-in. The session token is kept only in memory, never in
- * storage: reloading, closing the tab or leaving the admin page signs out, so
- * opening /admin always starts at the sign-in screen. The password and the
+ * The owner's sign-in. The session token is kept in this tab's sessionStorage,
+ * so reloading the page stays signed in; closing the tab forgets it, and
+ * leaving the admin page or signing out ends it on the server too. A new tab
+ * (or the next visit) starts at the sign-in screen. The password and the
  * recovery key are never stored.
  */
 @Injectable({ providedIn: 'root' })
@@ -28,8 +31,16 @@ export class AdminSession {
   constructor() {
     try {
       for (const entry of OLD_ENTRIES) sessionStorage.removeItem(entry);
+      // After a reload: pick the sign-in back up. If it has expired meanwhile,
+      // the first request gets a 401 and call() returns to the sign-in screen.
+      const saved = JSON.parse(sessionStorage.getItem(ENTRY) ?? 'null') as SignIn | null;
+      if (saved && typeof saved.token === 'string' && saved.token && typeof saved.username === 'string') {
+        this.token.set(saved.token);
+        this.username.set(saved.username);
+        this.signedIn.set(true);
+      }
     } catch {
-      /* ignore */
+      /* storage blocked or unreadable: start at the sign-in screen */
     }
   }
 
@@ -51,6 +62,7 @@ export class AdminSession {
   /** After the login was changed on the Account tab. */
   accountSaved(username: string, passwordChanged: boolean): void {
     this.username.set(username);
+    this.remember();
     // The bell's key comes from the password, so fetch the new one.
     if (passwordChanged && this.alerts.enabled()) void this.alerts.switchOn(this);
   }
@@ -58,18 +70,6 @@ export class AdminSession {
   logout(): void {
     const token = this.token();
     if (token) void api('/admin/logout', { method: 'POST', key: token });
-    this.forget();
-  }
-
-  /** Signing out as the page goes away (tab closed or reloaded): keepalive lets the request finish. */
-  logoutOnUnload(): void {
-    const token = this.token();
-    if (!token) return;
-    try {
-      void fetch('/api/admin/logout', { method: 'POST', keepalive: true, headers: { authorization: `Bearer ${token}` } });
-    } catch {
-      /* the session expires by itself anyway */
-    }
     this.forget();
   }
 
@@ -96,15 +96,29 @@ export class AdminSession {
       this.token.set(res.data.token);
       this.username.set(res.data.username);
       this.signedIn.set(true);
+      this.remember();
       // Give this device the postcard bell (a read-only key, never the sign-in).
       void this.alerts.setUp(this);
     }
     return res;
   }
 
+  private remember(): void {
+    try {
+      sessionStorage.setItem(ENTRY, JSON.stringify({ token: this.token(), username: this.username() }));
+    } catch {
+      /* storage blocked: the sign-in still works, it just won't survive a reload */
+    }
+  }
+
   private forget(): void {
     this.token.set('');
     this.username.set(null);
     this.signedIn.set(false);
+    try {
+      sessionStorage.removeItem(ENTRY);
+    } catch {
+      /* ignore */
+    }
   }
 }

@@ -210,10 +210,10 @@
                 <span class="v">{{ summary()?.postcards?.pending ?? '–' }}</span>
                 <span class="d">{{ newestText() }}</span>
               </button>
-              <button type="button" class="stat cyan" (click)="tab.set('postcards')">
-                <span class="k">On the rack</span>
+              <button type="button" class="stat cyan" (click)="tab.set('approved')">
+                <span class="k">Approved</span>
                 <span class="v">{{ summary()?.postcards?.approved ?? '–' }}</span>
-                <span class="d">shown on Contact</span>
+                <span class="d">on the record · Contact shows the newest 24</span>
               </button>
               <button type="button" class="stat green" (click)="tab.set('walls')">
                 <span class="k">Wall marks</span>
@@ -237,7 +237,12 @@
           }
           @case ('postcards') {
             <section class="panel">
-              <app-postcard-queue [refresh]="refreshTick()" (changed)="loadSummary()" />
+              <app-postcard-queue list="pending" [refresh]="refreshTick()" (changed)="loadSummary()" />
+            </section>
+          }
+          @case ('approved') {
+            <section class="panel">
+              <app-postcard-queue list="approved" [refresh]="refreshTick()" (changed)="loadSummary()" />
             </section>
           }
           @case ('walls') {

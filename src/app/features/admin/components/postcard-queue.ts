@@ -1,13 +1,24 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FlipCard } from '@shared/ui/flip-card';
 import { Icon } from '@shared/ui/icon';
 import { PostcardAlerts } from '@core/postcard-alerts';
 import { AdminSession } from '../admin-session';
 
 type Status = 'pending' | 'approved' | 'hidden';
-/** The lists shown here; rejected ('hidden') cards are in the Bin. */
-type ListStatus = 'pending' | 'approved';
+/** The two lists this shows: waiting cards (Postcards tab) and the Approved record. Rejected ('hidden') cards are in the Bin. */
+export type ListStatus = 'pending' | 'approved';
 
 interface QueueCard {
   id: string;
@@ -18,31 +29,28 @@ interface QueueCard {
   imageUrl: string;
   /** The written side; null for cards sent before postcards had two sides. */
   backUrl: string | null;
+  /** Approved cards: when (null for cards approved before this was recorded). */
+  approvedAt?: number | null;
+  /** Approved cards: whether the public rack shows it right now (it shows the newest RACK_SIZE). */
+  onRack?: boolean;
   /** Object URLs of the privately loaded sides. */
   src?: string | null;
   backSrc?: string | null;
 }
 
 /**
- * Review postcards (click a card's picture to see it full size and turn it over): approve them
- * onto the public rack, reject or delete them. Rejected and deleted cards go to the Bin, where they
- * can be restored. With `preview`, a short list of waiting cards for the Overview.
+ * One list of postcards (click a card's picture to see it full size and turn it over).
+ * `list="pending"` (the Postcards tab): cards waiting for review, to approve, reject or delete.
+ * `list="approved"` (the Approved tab): the record of approved cards, newest approval first, with
+ * when each was approved and whether the Contact page shows it; take down or delete from here.
+ * Rejected and deleted cards go to the Bin, where they can be restored.
+ * With `preview`, a short list of waiting cards for the Overview.
  */
 @Component({
   selector: 'app-postcard-queue',
   imports: [DatePipe, FlipCard, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (!preview()) {
-      <div class="seg" role="tablist" aria-label="Postcard status">
-        @for (s of statuses; track s) {
-          <button type="button" role="tab" [class.on]="status() === s" [attr.aria-selected]="status() === s" (click)="show(s)">
-            {{ labels[s] }}
-          </button>
-        }
-      </div>
-    }
-
     @if (error()) {
       <p class="error" role="alert">{{ error() }}</p>
     }
@@ -53,8 +61,16 @@ interface QueueCard {
     @if (loading()) {
       <p class="muted">Loading…</p>
     } @else if (!visible().length) {
-      <p class="muted">No {{ labels[status()].toLowerCase() }} postcards.</p>
+      <p class="muted">
+        {{ status() === 'approved' ? 'No approved postcards yet.' : 'No postcards waiting.' }}
+      </p>
     } @else {
+      @if (status() === 'approved') {
+        <p class="muted">
+          {{ cards().length }} approved {{ cards().length === 1 ? 'postcard' : 'postcards' }} ·
+          {{ rackCount() }} on the Contact page right now (it shows the newest {{ rackSize }}).
+        </p>
+      }
       <ul class="rows">
         @for (c of visible(); track c.id) {
           <li>
@@ -74,24 +90,47 @@ interface QueueCard {
             <span class="who">
               <b>{{ c.from }}</b>
               <span class="muted">
-                “{{ c.message || 'Wish you were here!' }}” · {{ c.createdAt | date: 'd MMM, h:mm a' }} ·
+                “{{ c.message || 'Wish you were here!' }}” ·
+                {{ c.createdAt | date: 'd MMM, h:mm a' }} ·
                 {{ c.backSrc ? 'front + back' : 'front only' }}
               </span>
+              @if (status() === 'approved') {
+                <span class="muted rec">
+                  {{
+                    c.approvedAt
+                      ? 'Approved ' + (c.approvedAt | date: 'd MMM y, h:mm a')
+                      : 'Approved (date not recorded)'
+                  }}
+                  <span class="tag" [class.on]="c.onRack">{{
+                    c.onRack
+                      ? 'On the Contact page'
+                      : 'Not shown: older than the newest ' + rackSize
+                  }}</span>
+                </span>
+              }
             </span>
             <span class="actions">
               @if (c.status !== 'approved') {
-                <button type="button" class="ab go" (click)="setStatus(c, 'approved')"><app-icon name="check" /> Approve</button>
+                <button type="button" class="ab go" (click)="setStatus(c, 'approved')">
+                  <app-icon name="check" /> Approve
+                </button>
               }
               <button type="button" class="ab" (click)="setStatus(c, 'hidden')">
                 {{ c.status === 'approved' ? 'Take down' : 'Reject' }}
               </button>
               @if (!preview()) {
-                <button type="button" class="ab soft" (click)="remove(c)"><app-icon name="trash" /> Delete</button>
+                <button type="button" class="ab soft" (click)="remove(c)">
+                  <app-icon name="trash" /> Delete
+                </button>
               }
             </span>
             @if (open() === c.id && c.src) {
               <div class="full">
-                <app-flip-card [front]="c.src" [back]="c.backSrc ?? null" [alt]="'Postcard from ' + c.from" />
+                <app-flip-card
+                  [front]="c.src"
+                  [back]="c.backSrc ?? null"
+                  [alt]="'Postcard from ' + c.from"
+                />
                 <p class="muted">Click the card to turn it over.</p>
               </div>
             }
@@ -135,24 +174,46 @@ interface QueueCard {
     .full app-flip-card {
       width: min(100%, 520px);
     }
+    .rec {
+      margin-top: 2px;
+    }
+    .tag {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 8px;
+      border-radius: 99px;
+      background: var(--seg);
+      color: var(--muted);
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .tag.on {
+      background: var(--ok-bg);
+      color: var(--ok-text);
+    }
   `,
   styleUrl: './admin-panel.scss',
 })
 export class PostcardQueue {
   private readonly session = inject(AdminSession);
   private readonly alerts = inject(PostcardAlerts);
-  protected readonly statuses: ListStatus[] = ['pending', 'approved'];
-  protected readonly labels: Record<ListStatus, string> = { pending: 'Waiting', approved: 'On the rack' };
-  /** The Overview's short list: the first few waiting cards, no filters and no delete. */
+  /** How many cards the public rack shows (matches RACK_SIZE in server/postcards.ts). */
+  protected readonly rackSize = 24;
+  /** Which list: waiting cards or the Approved record. */
+  readonly list = input<ListStatus>('pending');
+  /** The Overview's short list: the first few waiting cards, no delete. */
   readonly preview = input(false);
   /** A card was approved, rejected or deleted (so the Overview counts can refresh). */
   readonly changed = output<void>();
   /** Goes up when the office refreshes: reload quietly (no "Loading…", pictures already shown are kept). */
   readonly refresh = input(0);
-  protected readonly status = signal<ListStatus>('pending');
+  protected readonly status = computed(() => this.list());
   protected readonly open = signal<string | null>(null);
   protected readonly cards = signal<QueueCard[]>([]);
-  protected readonly visible = computed(() => (this.preview() ? this.cards().slice(0, 3) : this.cards()));
+  protected readonly visible = computed(() =>
+    this.preview() ? this.cards().slice(0, 3) : this.cards(),
+  );
+  protected readonly rackCount = computed(() => this.cards().filter((c) => c.onRack).length);
   protected readonly loading = signal(false);
   protected readonly error = signal('');
   protected readonly notice = signal('');
@@ -163,9 +224,14 @@ export class PostcardQueue {
     // The postcard bell was clicked while the office is open: show the waiting cards fresh.
     const opened = this.alerts.reviewRequests();
     effect(() => {
-      if (this.alerts.reviewRequests() !== opened) untracked(() => this.show('pending'));
+      if (this.alerts.reviewRequests() !== opened && this.list() === 'pending')
+        untracked(() => void this.load());
     });
-    void this.load();
+    // Load once the list input is known (inputs aren't set yet in the constructor).
+    effect(() => {
+      this.list();
+      untracked(() => void this.load());
+    });
     let first = true;
     effect(() => {
       this.refresh();
@@ -181,18 +247,22 @@ export class PostcardQueue {
     });
   }
 
-  protected show(status: ListStatus): void {
-    this.status.set(status);
-    this.notice.set('');
-    void this.load();
-  }
-
   protected async setStatus(card: QueueCard, status: Status): Promise<void> {
     this.notice.set('');
-    const res = await this.session.call(`/admin/postcards/${card.id}`, { method: 'POST', body: { status } });
+    const res = await this.session.call(`/admin/postcards/${card.id}`, {
+      method: 'POST',
+      body: { status },
+    });
     if (!res.ok) return this.error.set(res.reason);
     this.cards.update((list) => list.filter((c) => c.id !== card.id));
-    if (status === 'hidden') this.notice.set(`The postcard from ${card.from} was moved to the Bin (rejected). Restore it from there any time.`);
+    if (status === 'hidden')
+      this.notice.set(
+        `The postcard from ${card.from} was moved to the Bin (rejected). Restore it from there any time.`,
+      );
+    if (status === 'approved')
+      this.notice.set(
+        `The postcard from ${card.from} is approved: it's on the Contact page and in the Approved record.`,
+      );
     void this.alerts.refresh();
     this.changed.emit();
   }
@@ -202,7 +272,9 @@ export class PostcardQueue {
     const res = await this.session.call(`/admin/postcards/${card.id}`, { method: 'DELETE' });
     if (!res.ok) return this.error.set(res.reason);
     this.cards.update((list) => list.filter((c) => c.id !== card.id));
-    this.notice.set(`The postcard from ${card.from} was moved to the Bin. Restore it from there within 30 days.`);
+    this.notice.set(
+      `The postcard from ${card.from} was moved to the Bin. Restore it from there within 30 days.`,
+    );
     void this.alerts.refresh();
     this.changed.emit();
   }
@@ -247,7 +319,9 @@ export class PostcardQueue {
       fresh.forEach((u) => URL.revokeObjectURL(u));
       return;
     }
-    const keep = new Set(withImages.flatMap((c) => [c.src, c.backSrc]).filter((u): u is string => !!u));
+    const keep = new Set(
+      withImages.flatMap((c) => [c.src, c.backSrc]).filter((u): u is string => !!u),
+    );
     this.urls.filter((u) => !keep.has(u)).forEach((u) => URL.revokeObjectURL(u));
     this.urls = [...keep];
     this.cards.set(withImages);

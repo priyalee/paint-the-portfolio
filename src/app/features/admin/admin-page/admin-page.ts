@@ -15,7 +15,7 @@ import { PostcardQueue } from '../components/postcard-queue';
 import { SecurityAlerts } from '../components/security-alerts';
 import { WallMarks } from '../components/wall-marks';
 
-type Tab = 'overview' | 'postcards' | 'walls' | 'bin' | 'content' | 'security' | 'account';
+type Tab = 'overview' | 'postcards' | 'approved' | 'walls' | 'bin' | 'content' | 'security' | 'account';
 type SecretField = 'password' | 'key' | 'confirm';
 
 interface Summary {
@@ -34,7 +34,7 @@ const FONT_URL = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wgh
 
 /**
  * The owner's back office at /admin (not linked anywhere, not indexed):
- * an overview, postcard review, wall clean-up, the Bin (rejected and deleted
+ * an overview, postcard review, the Approved record, wall clean-up, the Bin (rejected and deleted
  * items, restorable), publishing content, security alerts and account settings. It shows on its own, without the site's
  * navbar, footer or paint tools (see App), in a look of its own.
  */
@@ -54,6 +54,7 @@ export class AdminPage {
   protected readonly tabs: { id: Tab; label: string; icon: IconName }[] = [
     { id: 'overview', label: 'Overview', icon: 'overview' },
     { id: 'postcards', label: 'Postcards', icon: 'mail' },
+    { id: 'approved', label: 'Approved', icon: 'check' },
     { id: 'walls', label: 'Walls', icon: 'brush' },
     { id: 'bin', label: 'Bin', icon: 'trash' },
     { id: 'content', label: 'Content', icon: 'edit' },

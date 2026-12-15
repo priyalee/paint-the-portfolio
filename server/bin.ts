@@ -30,7 +30,8 @@ const SHAPE_LABEL = new Map(MURAL.shapes.map((s) => [s.id, s.label]));
 const COPY: Record<Kind, string> = {
   postcard: `INSERT OR REPLACE INTO bin (kind, id, data, image, back, deleted_at)
     SELECT 'postcard', id, json_object('message', message, 'sender', sender, 'image_type', image_type,
-      'back_type', back_type, 'status', status, 'created_at', created_at, 'ip_hash', ip_hash), image, back, ?2
+      'back_type', back_type, 'status', status, 'created_at', created_at, 'ip_hash', ip_hash,
+      'approved_at', approved_at), image, back, ?2
     FROM postcards WHERE id = ?1`,
   mural: `INSERT OR REPLACE INTO bin (kind, id, data, deleted_at)
     SELECT 'mural', id, json_object('region_id', region_id, 'color', color, 'name', name, 'place', place,
@@ -44,10 +45,10 @@ const COPY: Record<Kind, string> = {
 
 /** The SQL that puts one binned row back in its own table (skipped if its place was taken meanwhile). */
 const RESTORE: Record<Kind, string> = {
-  postcard: `INSERT INTO postcards (id, message, sender, image, image_type, back, back_type, status, created_at, ip_hash)
+  postcard: `INSERT INTO postcards (id, message, sender, image, image_type, back, back_type, status, created_at, ip_hash, approved_at)
     SELECT id, json_extract(data, '$.message'), json_extract(data, '$.sender'), image, json_extract(data, '$.image_type'),
       back, json_extract(data, '$.back_type'), json_extract(data, '$.status'), json_extract(data, '$.created_at'),
-      json_extract(data, '$.ip_hash')
+      json_extract(data, '$.ip_hash'), json_extract(data, '$.approved_at')
     FROM bin WHERE kind = 'postcard' AND id = ?1
     ON CONFLICT DO NOTHING`,
   mural: `INSERT INTO mural_claims (id, region_id, color, name, place, created_at, token_hash, ip_hash)

@@ -8,7 +8,8 @@ import { HttpError, cleanMultiline, cleanText, json, rateLimit, readJson, visito
  */
 const MAX_IMAGE_BYTES = 800_000;
 const POSTCARDS_PER_HOUR = 3;
-const RACK_SIZE = 24;
+/** How many approved postcards the public rack shows (the newest ones). */
+export const RACK_SIZE = 24;
 /**
  * Most postcards that can wait for review at once (about 1.6 MB each at most).
  * New ones are refused until the owner approves, hides or deletes some, so a

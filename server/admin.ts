@@ -21,7 +21,10 @@ import {
 } from './auth';
 import { HttpError, json, readJson, safeEqual, visitorHash } from './http';
 import { checkLocks, clearFailures, recordFailure } from './lockout';
-import { MAX_PENDING, POSTCARD_COLUMNS, PostcardRow, image, toPublic } from './postcards';
+import { MAX_PENDING, POSTCARD_COLUMNS, PostcardRow, RACK_SIZE, image, toPublic } from './postcards';
+
+/** Most cards the Approved record lists (newest approvals first). */
+const MAX_APPROVED_LISTED = 500;
 
 const MAX_CONTENT_BYTES = 200_000;
 
@@ -42,6 +45,7 @@ const MAX_CONTENT_BYTES = 200_000;
  * POST   /api/admin/security/seen     (marks every alert as read)
  * GET    /api/admin/alert-key         (the read-only key for the postcard bell, see alerts.ts)
  * GET    /api/admin/postcards?status=pending|approved|hidden
+ *                                    (approved: newest approval first, with approvedAt and onRack)
  * GET    /api/admin/postcards/:id/image   (front)
  * GET    /api/admin/postcards/:id/back    (back, when the card has one)
  * POST   /api/admin/postcards/:id   { status }   ('hidden' = rejected: it shows in the Bin)
@@ -123,17 +127,25 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
     if (!id && method === 'GET') {
       const status = new URL(req.url).searchParams.get('status') ?? 'pending';
       if (!['pending', 'approved', 'hidden'].includes(status)) throw new HttpError(400, 'Unknown status.');
-      const { results } = await env.DB.prepare(
-        `SELECT ${POSTCARD_COLUMNS} FROM postcards WHERE status = ? ORDER BY created_at DESC LIMIT ?`,
-      )
-        // Room for the whole review queue, so no waiting card is ever hidden.
-        .bind(status, MAX_PENDING)
-        .all<PostcardRow>();
+      const approved = status === 'approved';
+      const [list, rack] = await env.DB.batch([
+        env.DB.prepare(
+          `SELECT ${POSTCARD_COLUMNS}, approved_at FROM postcards WHERE status = ?
+           ORDER BY ${approved ? 'approved_at IS NULL, approved_at DESC,' : ''} created_at DESC LIMIT ?`,
+        )
+          // Room for the whole review queue, so no waiting card is ever hidden.
+          .bind(status, approved ? MAX_APPROVED_LISTED : MAX_PENDING),
+        // The cards the public rack shows right now (the same query as GET /api/postcards).
+        env.DB.prepare("SELECT id FROM postcards WHERE status = 'approved' ORDER BY created_at DESC LIMIT ?").bind(RACK_SIZE),
+      ]);
+      const onRack = new Set((rack.results as { id: string }[]).map((r) => r.id));
       return json(
-        results.map((r) => ({
+        (list.results as (PostcardRow & { approved_at: number | null })[]).map((r) => ({
           ...toPublic(r),
           imageUrl: `/api/admin/postcards/${r.id}/image`,
           backUrl: r.has_back ? `/api/admin/postcards/${r.id}/back` : null,
+          approvedAt: r.approved_at,
+          onRack: onRack.has(r.id),
         })),
       );
     }
@@ -142,7 +154,12 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
     if (id && !sub && method === 'POST') {
       const { status } = await readJson<{ status?: string }>(req);
       if (!status || !['pending', 'approved', 'hidden'].includes(status)) throw new HttpError(400, 'Unknown status.');
-      const result = await env.DB.prepare('UPDATE postcards SET status = ? WHERE id = ?').bind(status, id).run();
+      // Approving records when; the time is kept if the card is taken down later.
+      const result = await env.DB.prepare(
+        "UPDATE postcards SET status = ?1, approved_at = CASE WHEN ?1 = 'approved' THEN ?2 ELSE approved_at END WHERE id = ?3",
+      )
+        .bind(status, Date.now(), id)
+        .run();
       if (!result.meta.changes) throw new HttpError(404, 'That postcard no longer exists.');
       return json({ ok: true });
     }

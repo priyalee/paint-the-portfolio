@@ -245,6 +245,11 @@
               <app-wall-marks [refresh]="refreshTick()" (changed)="loadSummary()" />
             </section>
           }
+          @case ('bin') {
+            <section class="panel">
+              <app-bin-list [refresh]="refreshTick()" (changed)="loadSummary()" />
+            </section>
+          }
           @case ('content') {
             <section class="panel">
               <app-content-publish />

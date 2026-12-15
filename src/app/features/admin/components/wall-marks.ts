@@ -2,8 +2,8 @@ import { DatePipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { api } from '@core/api';
 import { MURAL } from '@shared/art/mural';
+import { Icon } from '@shared/ui/icon';
 import { AdminSession } from '../admin-session';
-import { ConfirmButton } from './confirm-button';
 
 interface Mark {
   id: string;
@@ -15,10 +15,10 @@ interface Mark {
   createdAt: number;
 }
 
-/** Every mural shape and splash, newest first (filter by wall), with a remove button for clean-up. */
+/** Every mural shape and splash, newest first (filter by wall), with a remove button for clean-up (removed marks go to the Bin). */
 @Component({
   selector: 'app-wall-marks',
-  imports: [DatePipe, ConfirmButton],
+  imports: [DatePipe, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="seg" role="tablist" aria-label="Which wall">
@@ -31,6 +31,9 @@ interface Mark {
     @if (error()) {
       <p class="error" role="alert">{{ error() }}</p>
     }
+    @if (notice()) {
+      <p class="ok" role="status">{{ notice() }}</p>
+    }
     @if (!shown().length) {
       <p class="muted">Nobody has painted {{ filter() === 'all' ? 'the walls' : filter() === 'mural' ? 'the mural' : 'the splash wall' }} yet.</p>
     } @else {
@@ -42,7 +45,7 @@ interface Mark {
               <b>{{ m.name }}</b>
               <span class="muted">{{ m.label }}{{ m.place ? ' · ' + m.place : '' }} · {{ m.createdAt | date: 'd MMM, h:mm a' }}</span>
             </span>
-            <app-confirm-button label="Remove" (confirmed)="remove(m)" />
+            <button type="button" class="ab soft" (click)="remove(m)"><app-icon name="trash" /> Remove</button>
           </li>
         }
       </ul>
@@ -68,6 +71,7 @@ export class WallMarks {
     return f === 'all' ? this.marks() : this.marks().filter((m) => m.kind === f);
   });
   protected readonly error = signal('');
+  protected readonly notice = signal('');
 
   constructor() {
     void this.load();
@@ -83,9 +87,11 @@ export class WallMarks {
   }
 
   protected async remove(mark: Mark): Promise<void> {
+    this.notice.set('');
     const res = await this.session.call(`/admin/${mark.kind}/${mark.id}`, { method: 'DELETE' });
     if (!res.ok) return this.error.set(res.reason);
     this.marks.update((list) => list.filter((m) => m.id !== mark.id));
+    this.notice.set(`${mark.name}'s ${mark.kind === 'mural' ? 'shape' : 'splash'} was moved to the Bin. Restore it from there within 30 days.`);
     this.changed.emit();
   }
 

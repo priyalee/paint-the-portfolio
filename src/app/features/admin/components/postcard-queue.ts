@@ -4,9 +4,10 @@ import { FlipCard } from '@shared/ui/flip-card';
 import { Icon } from '@shared/ui/icon';
 import { PostcardAlerts } from '@core/postcard-alerts';
 import { AdminSession } from '../admin-session';
-import { ConfirmButton } from './confirm-button';
 
 type Status = 'pending' | 'approved' | 'hidden';
+/** The lists shown here; rejected ('hidden') cards are in the Bin. */
+type ListStatus = 'pending' | 'approved';
 
 interface QueueCard {
   id: string;
@@ -24,11 +25,12 @@ interface QueueCard {
 
 /**
  * Review postcards (click a card's picture to see it full size and turn it over): approve them
- * onto the public rack, hide or delete them. With `preview`, a short list of waiting cards for the Overview.
+ * onto the public rack, reject or delete them. Rejected and deleted cards go to the Bin, where they
+ * can be restored. With `preview`, a short list of waiting cards for the Overview.
  */
 @Component({
   selector: 'app-postcard-queue',
-  imports: [DatePipe, FlipCard, Icon, ConfirmButton],
+  imports: [DatePipe, FlipCard, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (!preview()) {
@@ -43,6 +45,9 @@ interface QueueCard {
 
     @if (error()) {
       <p class="error" role="alert">{{ error() }}</p>
+    }
+    @if (notice()) {
+      <p class="ok" role="status">{{ notice() }}</p>
     }
 
     @if (loading()) {
@@ -77,11 +82,11 @@ interface QueueCard {
               @if (c.status !== 'approved') {
                 <button type="button" class="ab go" (click)="setStatus(c, 'approved')"><app-icon name="check" /> Approve</button>
               }
-              @if (c.status !== 'hidden') {
-                <button type="button" class="ab" (click)="setStatus(c, 'hidden')">Hide</button>
-              }
+              <button type="button" class="ab" (click)="setStatus(c, 'hidden')">
+                {{ c.status === 'approved' ? 'Take down' : 'Reject' }}
+              </button>
               @if (!preview()) {
-                <app-confirm-button label="Delete" (confirmed)="remove(c)" />
+                <button type="button" class="ab soft" (click)="remove(c)"><app-icon name="trash" /> Delete</button>
               }
             </span>
             @if (open() === c.id && c.src) {
@@ -136,20 +141,21 @@ interface QueueCard {
 export class PostcardQueue {
   private readonly session = inject(AdminSession);
   private readonly alerts = inject(PostcardAlerts);
-  protected readonly statuses: Status[] = ['pending', 'approved', 'hidden'];
-  protected readonly labels: Record<Status, string> = { pending: 'Waiting', approved: 'On the rack', hidden: 'Hidden' };
+  protected readonly statuses: ListStatus[] = ['pending', 'approved'];
+  protected readonly labels: Record<ListStatus, string> = { pending: 'Waiting', approved: 'On the rack' };
   /** The Overview's short list: the first few waiting cards, no filters and no delete. */
   readonly preview = input(false);
-  /** A card was approved, hidden or deleted (so the Overview counts can refresh). */
+  /** A card was approved, rejected or deleted (so the Overview counts can refresh). */
   readonly changed = output<void>();
   /** Goes up when the office refreshes: reload quietly (no "Loading…", pictures already shown are kept). */
   readonly refresh = input(0);
-  protected readonly status = signal<Status>('pending');
+  protected readonly status = signal<ListStatus>('pending');
   protected readonly open = signal<string | null>(null);
   protected readonly cards = signal<QueueCard[]>([]);
   protected readonly visible = computed(() => (this.preview() ? this.cards().slice(0, 3) : this.cards()));
   protected readonly loading = signal(false);
   protected readonly error = signal('');
+  protected readonly notice = signal('');
   private urls: string[] = [];
   private loadId = 0;
 
@@ -175,23 +181,28 @@ export class PostcardQueue {
     });
   }
 
-  protected show(status: Status): void {
+  protected show(status: ListStatus): void {
     this.status.set(status);
+    this.notice.set('');
     void this.load();
   }
 
   protected async setStatus(card: QueueCard, status: Status): Promise<void> {
+    this.notice.set('');
     const res = await this.session.call(`/admin/postcards/${card.id}`, { method: 'POST', body: { status } });
     if (!res.ok) return this.error.set(res.reason);
     this.cards.update((list) => list.filter((c) => c.id !== card.id));
+    if (status === 'hidden') this.notice.set(`The postcard from ${card.from} was moved to the Bin (rejected). Restore it from there any time.`);
     void this.alerts.refresh();
     this.changed.emit();
   }
 
   protected async remove(card: QueueCard): Promise<void> {
+    this.notice.set('');
     const res = await this.session.call(`/admin/postcards/${card.id}`, { method: 'DELETE' });
     if (!res.ok) return this.error.set(res.reason);
     this.cards.update((list) => list.filter((c) => c.id !== card.id));
+    this.notice.set(`The postcard from ${card.from} was moved to the Bin. Restore it from there within 30 days.`);
     void this.alerts.refresh();
     this.changed.emit();
   }

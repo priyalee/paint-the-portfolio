@@ -61,6 +61,11 @@ p {
     background: var(--go);
     color: #fff;
   }
+  /* Delete / Remove: they move things to the Bin. */
+  &.soft {
+    background: var(--error-bg);
+    color: var(--error-text);
+  }
 }
 .actions {
   display: flex;
@@ -68,7 +73,7 @@ p {
   gap: 8px;
 }
 
-/* Filters: Waiting / On the rack / Hidden, All / Mural / Splashes */
+/* Filters: Waiting / On the rack, All / Mural / Splashes, the Bin's All / Postcards / Wall marks */
 .seg {
   display: flex;
   flex-wrap: wrap;

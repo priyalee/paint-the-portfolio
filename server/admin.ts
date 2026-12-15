@@ -1,6 +1,7 @@
 import { MARK_ID } from '../src/app/core/wall-limits';
 import type { Env } from './env';
 import { alertKey } from './alerts';
+import { bin, binCount, moveToBin } from './bin';
 import {
   PASSWORD_MAX,
   PASSWORD_MIN,
@@ -43,10 +44,11 @@ const MAX_CONTENT_BYTES = 200_000;
  * GET    /api/admin/postcards?status=pending|approved|hidden
  * GET    /api/admin/postcards/:id/image   (front)
  * GET    /api/admin/postcards/:id/back    (back, when the card has one)
- * POST   /api/admin/postcards/:id   { status }
- * DELETE /api/admin/postcards/:id
- * DELETE /api/admin/mural/:id
- * DELETE /api/admin/splashes/:id
+ * POST   /api/admin/postcards/:id   { status }   ('hidden' = rejected: it shows in the Bin)
+ * DELETE /api/admin/postcards/:id   (moves it to the Bin)
+ * DELETE /api/admin/mural/:id       (moves it to the Bin)
+ * DELETE /api/admin/splashes/:id    (moves it to the Bin)
+ * …      /api/admin/bin             (list, restore, delete for good: see bin.ts)
  * PUT    /api/admin/content          (the whole content.json object)
  */
 export async function admin(req: Request, env: Env, rest: string[]): Promise<Response> {
@@ -77,11 +79,12 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
     return json({ ok: true });
   }
   if (area === 'summary' && method === 'GET') {
-    const [cards, mural, splashes, unseen] = await env.DB.batch([
+    const [cards, mural, splashes, unseen, binned] = await env.DB.batch([
       env.DB.prepare('SELECT status, COUNT(*) AS n, MAX(created_at) AS newest FROM postcards GROUP BY status'),
       env.DB.prepare('SELECT COUNT(*) AS n FROM mural_claims'),
       env.DB.prepare('SELECT COUNT(*) AS n FROM splashes'),
       env.DB.prepare('SELECT COUNT(*) AS n FROM admin_events WHERE seen_at IS NULL'),
+      binCount(env),
     ]);
     const byStatus = new Map((cards.results as { status: string; n: number; newest: number }[]).map((r) => [r.status, r]));
     const count = (r: D1Result) => (r.results[0] as { n: number } | undefined)?.n ?? 0;
@@ -94,6 +97,7 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
       },
       walls: { mural: count(mural), splashes: count(splashes) },
       security: { unseen: count(unseen) },
+      bin: count(binned),
     });
   }
   if (area === 'security' && !id && method === 'GET') {
@@ -143,19 +147,18 @@ export async function admin(req: Request, env: Env, rest: string[]): Promise<Res
       return json({ ok: true });
     }
     if (id && !sub && method === 'DELETE') {
-      const result = await env.DB.prepare('DELETE FROM postcards WHERE id = ?').bind(id).run();
-      if (!result.meta.changes) throw new HttpError(404, 'That postcard no longer exists.');
+      await moveToBin(env, 'postcard', id, 'That postcard no longer exists.');
       return json({ ok: true });
     }
   }
 
   if ((area === 'mural' || area === 'splashes') && id && method === 'DELETE') {
     if (!MARK_ID.test(id)) throw new HttpError(400, 'Invalid id.');
-    const table = area === 'mural' ? 'mural_claims' : 'splashes';
-    const result = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
-    if (!result.meta.changes) throw new HttpError(404, 'That mark is already gone.');
+    await moveToBin(env, area === 'mural' ? 'mural' : 'splash', id, 'That mark is already gone.');
     return json({ ok: true });
   }
+
+  if (area === 'bin') return bin(req, env, rest.slice(1));
 
   if (area === 'content' && method === 'PUT') {
     const content = await readJson(req, MAX_CONTENT_BYTES);

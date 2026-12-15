@@ -56,6 +56,7 @@ import {
   faShareNodes,
   faSplotch,
   faSun,
+  faTrashCan,
   faXmark,
 } from '@fortawesome/free-solid-svg-icons';
 
@@ -99,6 +100,7 @@ const ICONS = {
   mail: faEnvelope,
   bell: faBell,
   user: faUser,
+  trash: faTrashCan,
   eye: faEye,
   'eye-off': faEyeSlash,
   clock: faClock,

@@ -9,18 +9,21 @@ import { PostcardAlerts } from '@core/postcard-alerts';
 import { Icon, IconName } from '@shared/ui/icon';
 import { AdminSession } from '../admin-session';
 import { AccountSettings, PASSWORD_MIN } from '../components/account-settings';
+import { BinList } from '../components/bin-list';
 import { ContentPublish } from '../components/content-publish';
 import { PostcardQueue } from '../components/postcard-queue';
 import { SecurityAlerts } from '../components/security-alerts';
 import { WallMarks } from '../components/wall-marks';
 
-type Tab = 'overview' | 'postcards' | 'walls' | 'content' | 'security' | 'account';
+type Tab = 'overview' | 'postcards' | 'walls' | 'bin' | 'content' | 'security' | 'account';
 type SecretField = 'password' | 'key' | 'confirm';
 
 interface Summary {
   postcards: { pending: number; approved: number; hidden: number; newestPending: number | null };
   walls: { mural: number; splashes: number };
   security: { unseen: number };
+  /** Rejected postcards plus deleted items. */
+  bin: number;
 }
 
 /** The admin's own font, loaded only when the office opens (visitors never download it). */
@@ -31,13 +34,13 @@ const FONT_URL = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wgh
 
 /**
  * The owner's back office at /admin (not linked anywhere, not indexed):
- * an overview, postcard review, wall clean-up, publishing content, security
- * alerts and account settings. It shows on its own, without the site's
+ * an overview, postcard review, wall clean-up, the Bin (rejected and deleted
+ * items, restorable), publishing content, security alerts and account settings. It shows on its own, without the site's
  * navbar, footer or paint tools (see App), in a look of its own.
  */
 @Component({
   selector: 'app-admin-page',
-  imports: [FormsModule, NgTemplateOutlet, RouterLink, Icon, PostcardQueue, WallMarks, ContentPublish, AccountSettings, SecurityAlerts],
+  imports: [FormsModule, NgTemplateOutlet, RouterLink, Icon, PostcardQueue, WallMarks, BinList, ContentPublish, AccountSettings, SecurityAlerts],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './admin-page.html',
   styleUrl: './admin-page.scss',
@@ -52,6 +55,7 @@ export class AdminPage {
     { id: 'overview', label: 'Overview', icon: 'overview' },
     { id: 'postcards', label: 'Postcards', icon: 'mail' },
     { id: 'walls', label: 'Walls', icon: 'brush' },
+    { id: 'bin', label: 'Bin', icon: 'trash' },
     { id: 'content', label: 'Content', icon: 'edit' },
     { id: 'security', label: 'Security', icon: 'shield' },
     { id: 'account', label: 'Account', icon: 'user' },

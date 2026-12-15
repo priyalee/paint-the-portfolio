@@ -197,16 +197,16 @@ The backend runs on **Cloudflare**: the site is served by **Cloudflare Pages**, 
 
 - Each mark gets a secret **edit token** that only the painter's browser keeps (the database stores a hash), so only they can edit it.
 - **Rate limits** per visitor: 12 wall writes and 3 postcards per hour. Visitor IPs are only stored as salted hashes. IPv6 visitors are grouped by their /64 network, because one home or phone can switch between many addresses inside it.
-- **One mark per visitor:** each browser can paint one mural shape and throw one splash. The server also caps each wall at 3 marks per network, so clearing the browser doesn't allow more, while people sharing one Wi-Fi can still each leave theirs. If you remove a mark in `/admin`, that visitor can paint again.
+- **One mark per visitor:** each browser can paint one mural shape and throw one splash. The server also caps each wall at 3 marks per network, so clearing the browser doesn't allow more, while people sharing one Wi-Fi can still each leave theirs. If you remove a mark in `/admin` (it goes to the Bin), that visitor can paint again.
 - Every limit is checked in the same database statement that saves the mark, so a burst of requests sent at the same moment can't slip past it.
-- **Size caps,** so spam can't fill the database: at most **200 postcards** wait for review at once (new ones are refused until you approve, hide or delete some), and the splash wall keeps at most **1,500 splashes**.
+- **Size caps,** so spam can't fill the database: at most **200 postcards** wait for review at once (new ones are refused until you approve, reject or delete some), and the splash wall keeps at most **1,500 splashes**.
 - **Admin sign-in:** `/admin` always opens on the sign-in screen; you sign in with your own username and password. The password is stored only as a salted PBKDF2 hash. Signing in gives the browser a session token kept in that tab's `sessionStorage`: reloading the page keeps you signed in, while closing the tab forgets it and leaving the admin page or choosing Sign out ends it on the server too (an unused sign-in ends after 2 hours). A new tab starts at the sign-in screen. Changing the password signs out every other device.
 - **Admin lockout:**
   - After 10 wrong sign-in tries from one network, `/admin` refuses that network until its oldest wrong try is an hour old. The sign-in form shows the exact wait as a countdown and greys out the button.
   - From 5 tries left, each wrong try says how many remain. A correct sign-in clears that network's count, so earlier typos stop counting.
   - Across the whole site, 50 wrong tries an hour from all networks together pauses password sign-in for everyone (guessing from many networks gets nowhere). A password reset with the recovery key still works during that pause (and signs you in), so nobody can lock you out.
   - Every lockout is reported on the admin page's **Security** tab (a badge and a banner while unread), and the corner bell shows a shield until you open it. Networks appear only as a short tag from their salted hash, never as an address.
-- Approved postcard images are cached for an hour at most, so a card you hide disappears for visitors soon after.
+- Approved postcard images are cached for an hour at most, so a card you take down disappears for visitors soon after.
 - Other sites can't show this site inside a frame (clickjacking protection), set in `public/_headers`.
 - Every name, city and message is cleaned and length-limited on the server, using the same limits as the site (`src/app/core/wall-limits.ts`).
 - Postcard images are checked to be real JPEG/PNG/WebP files and capped at 800 KB per side.
@@ -252,8 +252,9 @@ Signing in to `/admin` sets that device up for a small **bell** in the top-right
 `/admin` has its own look, separate from the hand-drawn site: none of the navbar, footer or paint tools, a purple sidebar (a tab bar at the bottom on phones) and bright tiles. When the device is in dark mode it switches to a dark "Midnight" palette (navy-black, with pastel tiles). A live clock sits in the header, and everything refreshes on its own every 30 seconds and whenever you come back to the tab (or press **Updated …** to refresh now). Its tabs:
 
 - **Overview:** counts of waiting postcards, postcards on the rack, wall marks and unread security alerts, plus the waiting postcards to approve straight away.
-- **Postcards:** Waiting / On the rack / Hidden, with Approve, Hide and Delete. Click a card's picture to see it full size and turn it over.
-- **Walls:** every mural shape and splash (filter by wall), with Remove.
+- **Postcards:** Waiting / On the rack, with Approve, Reject (Take down for cards on the rack) and Delete. Rejected and deleted cards go to the Bin. Click a card's picture to see it full size and turn it over.
+- **Walls:** every mural shape and splash (filter by wall), with Remove (it goes to the Bin).
+- **Bin:** rejected postcards and everything deleted from Postcards and Walls (filter: All / Postcards / Wall marks). **Restore** puts an item back where it was: a rejected card returns to Waiting, a deleted card to the list it was on, a wall mark to its wall. A mural shape can't come back if someone has painted that shape since; the Bin says so. **Delete forever** and **Empty bin** ask first. Deleted items are cleared for good after 30 days; rejected postcards stay until you restore or delete them. (Table: `bin`, from `migrations/0007_bin.sql`.)
 - **Content:** publish what you edited in the site editor.
 - **Security:** sign-in lockout alerts.
 - **Account:** your login details (username, when the password last changed, other signed-in devices with *Sign them out*), one **Change username or password** form (needs your current password; leave the new password empty to keep it; the eye button in each password box shows what you typed), how to recover a forgotten password, and the bell switch for this device.
